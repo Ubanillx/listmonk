@@ -4622,17 +4622,61 @@ This is a test e-mail campaign. Your second name is Doe and you are from Bengalu
 </code></pre></div>
 <h5 id="example-response_10">Example Response<a class="headerlink" href="#example-response_10" title="Permanent link">&para;</a></h5>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
-<span class="w">  </span><span class="nt">"data"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
-<span class="w">    </span><span class="p">{</span>
-<span class="w">      </span><span class="nt">"link_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">18</span><span class="p">,</span>
-<span class="w">      </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://listmonk.app"</span><span class="p">,</span>
-<span class="w">      </span><span class="nt">"total_clicks"</span><span class="p">:</span><span class="w"> </span><span class="mi">88</span><span class="p">,</span>
-<span class="w">      </span><span class="nt">"unique_clickers"</span><span class="p">:</span><span class="w"> </span><span class="mi">61</span><span class="p">,</span>
-<span class="w">      </span><span class="nt">"unique_click_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">5.08</span>
-<span class="w">    </span><span class="p">}</span>
-<span class="w">  </span><span class="p">]</span>
+<span class="w">  </span><span class="nt">"data"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nt">"categories"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">      </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"category"</span><span class="p">:</span><span class="w"> </span><span class="s2">"link"</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"total_clicks"</span><span class="p">:</span><span class="w"> </span><span class="mi">88</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"unique_clickers"</span><span class="p">:</span><span class="w"> </span><span class="mi">61</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"unique_click_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">5.08</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"links"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">          </span><span class="p">{</span>
+<span class="w">            </span><span class="nt">"link_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">18</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://listmonk.app"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"category"</span><span class="p">:</span><span class="w"> </span><span class="s2">"link"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"total_clicks"</span><span class="p">:</span><span class="w"> </span><span class="mi">88</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"unique_clickers"</span><span class="p">:</span><span class="w"> </span><span class="mi">61</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"unique_click_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">5.08</span>
+<span class="w">          </span><span class="p">}</span>
+<span class="w">        </span><span class="p">]</span>
+<span class="w">      </span><span class="p">},</span>
+<span class="w">      </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"category"</span><span class="p">:</span><span class="w"> </span><span class="s2">"attachment"</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"total_clicks"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"unique_clickers"</span><span class="p">:</span><span class="w"> </span><span class="mi">9</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"unique_click_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.75</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"links"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">          </span><span class="p">{</span>
+<span class="w">            </span><span class="nt">"link_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">19</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">"https://listmonk.example/email-media/6f06411c/catalog.pdf"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"category"</span><span class="p">:</span><span class="w"> </span><span class="s2">"attachment"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"total_clicks"</span><span class="p">:</span><span class="w"> </span><span class="mi">12</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"unique_clickers"</span><span class="p">:</span><span class="w"> </span><span class="mi">9</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"unique_click_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.75</span>
+<span class="w">          </span><span class="p">}</span>
+<span class="w">        </span><span class="p">]</span>
+<span class="w">      </span><span class="p">},</span>
+<span class="w">      </span><span class="p">{</span>
+<span class="w">        </span><span class="nt">"category"</span><span class="p">:</span><span class="w"> </span><span class="s2">"unsubscribe"</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"total_clicks"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"unique_clickers"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"unique_click_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.25</span><span class="p">,</span>
+<span class="w">        </span><span class="nt">"links"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span>
+<span class="w">          </span><span class="p">{</span>
+<span class="w">            </span><span class="nt">"link_id"</span><span class="p">:</span><span class="w"> </span><span class="mi">0</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"url"</span><span class="p">:</span><span class="w"> </span><span class="s2">""</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"category"</span><span class="p">:</span><span class="w"> </span><span class="s2">"unsubscribe"</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"total_clicks"</span><span class="p">:</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"unique_clickers"</span><span class="p">:</span><span class="w"> </span><span class="mi">3</span><span class="p">,</span>
+<span class="w">            </span><span class="nt">"unique_click_rate"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.25</span>
+<span class="w">          </span><span class="p">}</span>
+<span class="w">        </span><span class="p">]</span>
+<span class="w">      </span><span class="p">}</span>
+<span class="w">    </span><span class="p">]</span>
+<span class="w">  </span><span class="p">}</span>
 <span class="p">}</span>
 </code></pre></div>
+<p>Links are classified as <code>link</code> (website links), <code>attachment</code> (delegated <code>/email-media/</code> file links, including the Office viewer wrapper) or <code>unsubscribe</code> (the campaign's <code>/subscription/</code> links, including manage-preferences variants). The response always contains the three categories in that order; categories without clicks report zero totals and an empty <code>links</code> array. Per-recipient unsubscribe URLs are never listed: the <code>unsubscribe</code> group carries a single aggregate pseudo row with <code>link_id: 0</code> and an empty <code>url</code>. <code>unique_clickers</code> and <code>unique_click_rate</code> are <code>null</code> when individual tracking is disabled. Detail rows are capped at 50 per category; category totals always cover all clicks inside the date range.</p>
 <hr />
 <h4 id="get-apicampaignscampaign_idreportrecipients">GET /api/campaigns/{campaign_id}/report/recipients<a class="headerlink" href="#get-apicampaignscampaign_idreportrecipients" title="Permanent link">&para;</a></h4>
 <p>Retrieve recipient-level analytics for a campaign. This endpoint requires individual tracking to be enabled. Public-pool recipient rows include <code>pool_contact_id</code> and use <code>customer_id: 0</code>. They require <code>pools:get</code> in addition to the existing recipient and customer read permissions. Non-platform administrators only see public-pool rows assigned to their organization; their e-mail addresses are masked and their <code>uuid</code> field is empty.</p>
@@ -4706,6 +4750,12 @@ This is a test e-mail campaign. Your second name is Doe and you are from Bengalu
 <td style="text-align: left;">number</td>
 <td style="text-align: left;"></td>
 <td style="text-align: left;">Filter recipients who clicked a specific link.</td>
+</tr>
+<tr>
+<td style="text-align: left;">link_category</td>
+<td style="text-align: left;">string</td>
+<td style="text-align: left;"></td>
+<td style="text-align: left;">Filter recipients who clicked any link of a category: <code>link</code>, <code>attachment</code> or <code>unsubscribe</code>.</td>
 </tr>
 <tr>
 <td style="text-align: left;">sort_by</td>

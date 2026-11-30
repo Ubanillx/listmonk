@@ -330,7 +330,9 @@ CREATE TABLE links (
     id               SERIAL PRIMARY KEY,
     uuid uuid        NOT NULL UNIQUE,
     url              TEXT NOT NULL UNIQUE,
-    created_at       TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    category         TEXT NOT NULL DEFAULT 'link',
+    created_at       TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    CONSTRAINT links_category_check CHECK (category IN ('link','attachment','unsubscribe'))
 );
 
 DROP TABLE IF EXISTS campaign_links CASCADE;

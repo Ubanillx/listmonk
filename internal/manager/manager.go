@@ -78,7 +78,7 @@ type Store interface {
 	ResetCampaignQueuedRecipients(campID int, toStatus string) error
 	UpdateCampaignRecipientStatuses(campID int, toStatus string, fromStatuses []string) error
 	DeferCampaign(campID int, nextResumeAt time.Time) error
-	CreateLink(campUUID, url string) (string, error)
+	CreateLink(campUUID, url, category string) (string, error)
 	BlocklistCustomer(id int64) error
 	DeleteCustomer(id int64) error
 }
@@ -1159,7 +1159,7 @@ func (m *Manager) worker() {
 			attachments := msg.Campaign.Attachments
 			var mediaErr error
 			if email.IsMessengerName(msg.Campaign.Messenger) {
-				body, altBody, attachments, mediaErr = msg.linkAttachments(m.cfg.RootURL, false)
+				body, altBody, attachments, mediaErr = m.linkCampaignBody(&msg)
 			}
 
 			out := models.Message{
@@ -1380,7 +1380,7 @@ func (m *Manager) trackLink(url, campUUID, subUUID string) string {
 	m.linksMut.RUnlock()
 
 	// Register link.
-	uu, err := m.store.CreateLink(campUUID, url)
+	uu, err := m.store.CreateLink(campUUID, url, m.linkCategory(url, campUUID))
 	if err != nil {
 		m.log.Printf("error registering tracking for link '%s': %v", url, err)
 
@@ -1393,6 +1393,67 @@ func (m *Manager) trackLink(url, campUUID, subUUID string) string {
 	m.linksMut.Unlock()
 
 	return fmt.Sprintf(m.cfg.LinkTrackURL, uu, campUUID, subUUID)
+}
+
+// linkCategory classifies a tracked destination for campaign link reports.
+// Attachment URLs are this site's delegated media links (including the Office
+// viewer wrapper); unsubscribe URLs are this campaign's per-recipient
+// subscription URLs, not other /subscription/ routes such as optin.
+func (m *Manager) linkCategory(destURL, campUUID string) string {
+	u, err := url.Parse(destURL)
+	if err != nil {
+		return models.LinkCategoryLink
+	}
+	root, err := url.Parse(m.cfg.RootURL)
+	if err != nil || root.Host == "" {
+		return models.LinkCategoryLink
+	}
+	mediaPath := strings.TrimRight(root.Path, "/") + emailMediaPathPrefix
+	unsubPath := m.unsubscribePathPrefix()
+	if strings.EqualFold(u.Host, root.Host) {
+		switch {
+		case strings.HasPrefix(u.Path, mediaPath):
+			return models.LinkCategoryAttachment
+		case isCampaignUnsubscribePath(u.Path, unsubPath, campUUID):
+			return models.LinkCategoryUnsubscribe
+		}
+	}
+	if strings.EqualFold(u.Host, officeViewerHost) {
+		if src := u.Query().Get("src"); src != "" {
+			if inner, err := url.Parse(src); err == nil &&
+				strings.EqualFold(inner.Host, root.Host) && strings.HasPrefix(inner.Path, mediaPath) {
+				return models.LinkCategoryAttachment
+			}
+		}
+	}
+	return models.LinkCategoryLink
+}
+
+// isCampaignUnsubscribePath matches /subscription/<campaign>/<recipient>
+// exactly, leaving sharing routes such as /subscription/optin/<uuid> as links.
+func isCampaignUnsubscribePath(path, prefix, campUUID string) bool {
+	if prefix == "" || campUUID == "" || !strings.HasPrefix(path, prefix) {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, prefix), "/")
+	return len(parts) == 2 && parts[0] != "" && parts[1] != "" &&
+		strings.EqualFold(parts[0], campUUID)
+}
+
+// unsubscribePathPrefix derives the path prefix of the per-recipient
+// unsubscribe URL from the configured format string.
+func (m *Manager) unsubscribePathPrefix() string {
+	const marker = "__listmonk_unsub_uuid__"
+	formatted := fmt.Sprintf(m.cfg.UnsubURL, marker, marker)
+	prefix, _, found := strings.Cut(formatted, marker)
+	if !found {
+		return ""
+	}
+	u, err := url.Parse(prefix)
+	if err != nil || u.Path == "" {
+		return ""
+	}
+	return u.Path
 }
 
 // sendNotif sends a notification to the registered admin e-mails and the

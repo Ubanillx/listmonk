@@ -57,9 +57,31 @@ type CampaignGeoReport struct {
 type CampaignReportLinkRow struct {
 	LinkID          int      `db:"link_id" json:"link_id"`
 	URL             string   `db:"url" json:"url"`
+	Category        string   `db:"category" json:"category"`
 	TotalClicks     int      `db:"total_clicks" json:"total_clicks"`
 	UniqueClickers  *int     `json:"unique_clickers"`
 	UniqueClickRate *float64 `json:"unique_click_rate"`
+}
+
+// CampaignReportLinkCategory is one report group. Unsubscribe groups contain a
+// single pseudo row with an empty URL instead of per-recipient URLs.
+type CampaignReportLinkCategory struct {
+	Category        string                  `json:"category"`
+	TotalClicks     int                     `json:"total_clicks"`
+	UniqueClickers  *int                    `json:"unique_clickers"`
+	UniqueClickRate *float64                `json:"unique_click_rate"`
+	Links           []CampaignReportLinkRow `json:"links"`
+}
+
+type CampaignReportLinks struct {
+	Categories []CampaignReportLinkCategory `json:"categories"`
+}
+
+type LinkCategoryTotalDB struct {
+	Category       string `db:"category"`
+	TotalClicks    int    `db:"total_clicks"`
+	UniqueClickers int    `db:"unique_clickers"`
+	Sent           int    `db:"sent"`
 }
 
 type CampaignReportRecipientRow struct {
@@ -84,13 +106,14 @@ type CampaignReportRecipientRow struct {
 }
 
 type CampaignReportRecipientFilters struct {
-	Search  string
-	Opened  string
-	Clicked string
-	Bounced string
-	LinkID  int
-	SortBy  string
-	Order   string
+	Search       string
+	Opened       string
+	Clicked      string
+	Bounced      string
+	LinkID       int
+	LinkCategory string
+	SortBy       string
+	Order        string
 }
 
 type CampaignReportSummaryDB struct {
@@ -115,6 +138,7 @@ type CampaignsReportSummaryDB struct {
 type CampaignReportLinkRowDB struct {
 	LinkID         int    `db:"link_id"`
 	URL            string `db:"url"`
+	Category       string `db:"category"`
 	TotalClicks    int    `db:"total_clicks"`
 	UniqueClickers int    `db:"unique_clickers"`
 }
@@ -125,9 +149,22 @@ type CampaignsReportLinkRow struct {
 	CampaignSubject string   `db:"campaign_subject" json:"campaign_subject"`
 	LinkID          int      `db:"link_id" json:"link_id"`
 	URL             string   `db:"url" json:"url"`
+	Category        string   `db:"category" json:"category"`
 	TotalClicks     int      `db:"total_clicks" json:"total_clicks"`
 	UniqueClickers  *int     `json:"unique_clickers"`
 	UniqueClickRate *float64 `json:"unique_click_rate"`
+}
+
+type CampaignsReportLinkCategory struct {
+	Category        string                   `json:"category"`
+	TotalClicks     int                      `json:"total_clicks"`
+	UniqueClickers  *int                     `json:"unique_clickers"`
+	UniqueClickRate *float64                 `json:"unique_click_rate"`
+	Links           []CampaignsReportLinkRow `json:"links"`
+}
+
+type CampaignsReportLinks struct {
+	Categories []CampaignsReportLinkCategory `json:"categories"`
 }
 
 type CampaignsReportLinkRowDB struct {
@@ -136,6 +173,7 @@ type CampaignsReportLinkRowDB struct {
 	CampaignSubject string `db:"campaign_subject"`
 	LinkID          int    `db:"link_id"`
 	URL             string `db:"url"`
+	Category        string `db:"category"`
 	TotalClicks     int    `db:"total_clicks"`
 	UniqueClickers  int    `db:"unique_clickers"`
 	Sent            int    `db:"sent"`

@@ -583,17 +583,62 @@ curl -u "api_user:token" -X GET 'http://localhost:9000/api/campaigns/1/report/li
 
 ```json
 {
-  "data": [
-    {
-      "link_id": 18,
-      "url": "https://listmonk.app",
-      "total_clicks": 88,
-      "unique_clickers": 61,
-      "unique_click_rate": 5.08
-    }
-  ]
+  "data": {
+    "categories": [
+      {
+        "category": "link",
+        "total_clicks": 88,
+        "unique_clickers": 61,
+        "unique_click_rate": 5.08,
+        "links": [
+          {
+            "link_id": 18,
+            "url": "https://listmonk.app",
+            "category": "link",
+            "total_clicks": 88,
+            "unique_clickers": 61,
+            "unique_click_rate": 5.08
+          }
+        ]
+      },
+      {
+        "category": "attachment",
+        "total_clicks": 12,
+        "unique_clickers": 9,
+        "unique_click_rate": 0.75,
+        "links": [
+          {
+            "link_id": 19,
+            "url": "https://listmonk.example/email-media/6f06411c/catalog.pdf",
+            "category": "attachment",
+            "total_clicks": 12,
+            "unique_clickers": 9,
+            "unique_click_rate": 0.75
+          }
+        ]
+      },
+      {
+        "category": "unsubscribe",
+        "total_clicks": 4,
+        "unique_clickers": 3,
+        "unique_click_rate": 0.25,
+        "links": [
+          {
+            "link_id": 0,
+            "url": "",
+            "category": "unsubscribe",
+            "total_clicks": 4,
+            "unique_clickers": 3,
+            "unique_click_rate": 0.25
+          }
+        ]
+      }
+    ]
+  }
 }
 ```
+
+Links are classified as `link` (website links), `attachment` (delegated `/email-media/` file links, including the Office viewer wrapper) or `unsubscribe` (the campaign's `/subscription/` links, including manage-preferences variants). The response always contains the three categories in that order; categories without clicks report zero totals and an empty `links` array. Per-recipient unsubscribe URLs are never listed: the `unsubscribe` group carries a single aggregate pseudo row with `link_id: 0` and an empty `url`. `unique_clickers` and `unique_click_rate` are `null` when individual tracking is disabled. Detail rows are capped at 50 per category; category totals always cover all clicks inside the date range.
 
 ______________________________________________________________________
 
@@ -615,6 +660,7 @@ Retrieve recipient-level analytics for a campaign. This endpoint requires indivi
 | clicked     | string |          | Filter by click state.                                      |
 | bounced     | string |          | Filter by bounce state.                                     |
 | link_id     | number |          | Filter recipients who clicked a specific link.              |
+| link_category | string |        | Filter recipients who clicked any link of a category: `link`, `attachment` or `unsubscribe`. |
 | sort_by     | string |          | Sort field.                                                 |
 | order       | string |          | Sort direction.                                             |
 

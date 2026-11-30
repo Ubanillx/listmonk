@@ -972,6 +972,18 @@ filtered AS (
                 AND lcf.link_id = $8
           )
     )
+      AND (
+          $13 = '' OR EXISTS (
+              SELECT 1
+              FROM link_clicks lcf
+              JOIN links lf ON lf.id = lcf.link_id
+              WHERE lcf.campaign_id = $1
+                AND lcf.customer_id = cr.customer_id
+                AND lcf.created_at >= $2
+                AND lcf.created_at <= $3
+                AND lf.category = $13
+          )
+    )
 ),
 -- The pool CTEs return no row for recipients without events; COALESCE in the
 -- filters below preserves the former LATERAL COUNT(*)=0 semantics.
@@ -1019,6 +1031,13 @@ pool_filtered AS (
           WHERE lcf.campaign_id = cpr.campaign_id
             AND lcf.pool_contact_id = cpr.pool_contact_id
             AND lcf.created_at >= $2 AND lcf.created_at <= $3 AND lcf.link_id = $8
+      ))
+      AND ($13 = '' OR EXISTS (
+          SELECT 1 FROM link_clicks lcf
+          JOIN links lf ON lf.id = lcf.link_id
+          WHERE lcf.campaign_id = cpr.campaign_id
+            AND lcf.pool_contact_id = cpr.pool_contact_id
+            AND lcf.created_at >= $2 AND lcf.created_at <= $3 AND lf.category = $13
       ))
 ),
 all_filtered AS (
@@ -1222,6 +1241,18 @@ filtered AS (
                 AND lcf.link_id = $8
           )
       )
+      AND (
+          $13 = '' OR EXISTS (
+              SELECT 1
+              FROM link_clicks lcf
+              JOIN links lf ON lf.id = lcf.link_id
+              WHERE lcf.campaign_id = cr.campaign_id
+                AND lcf.customer_id = cr.customer_id
+                AND lcf.created_at >= $2
+                AND lcf.created_at <= $3
+                AND lf.category = $13
+          )
+      )
 ),
 -- The pool CTEs return no row for recipients without events; COALESCE in the
 -- filters below preserves the former LATERAL COUNT(*)=0 semantics.
@@ -1273,6 +1304,13 @@ pool_filtered AS (
           WHERE lcf.campaign_id = cpr.campaign_id
             AND lcf.pool_contact_id = cpr.pool_contact_id
             AND lcf.created_at >= $2 AND lcf.created_at <= $3 AND lcf.link_id = $8
+      ))
+      AND ($13 = '' OR EXISTS (
+          SELECT 1 FROM link_clicks lcf
+          JOIN links lf ON lf.id = lcf.link_id
+          WHERE lcf.campaign_id = cpr.campaign_id
+            AND lcf.pool_contact_id = cpr.pool_contact_id
+            AND lcf.created_at >= $2 AND lcf.created_at <= $3 AND lf.category = $13
       ))
 ),
 all_filtered AS (

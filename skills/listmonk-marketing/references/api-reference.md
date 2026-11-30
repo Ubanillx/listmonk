@@ -364,7 +364,7 @@ CLI 蓝本模式重新 POST 创建新受众草稿；与服务端 clone 的快照
 | --- | --- | --- | --- |
 | GET | `/api/campaigns/{id}/report/summary` | `/api/campaigns/report/summary` | sent、bounced、views_total、clicks_total、unique_viewers、unique_clickers、open_rate、click_rate、ctor；analytics |
 | GET | `/api/campaigns/{id}/report/timeseries` | `/api/campaigns/report/timeseries` | views/clicks/bounces 时间序列；analytics |
-| GET | `/api/campaigns/{id}/report/links` | `/api/campaigns/report/links` | link_id、url、total_clicks、unique_clickers、unique_click_rate；跨活动另有活动身份；analytics |
+| GET | `/api/campaigns/{id}/report/links` | `/api/campaigns/report/links` | `{categories:[{category,total_clicks,unique_clickers,unique_click_rate,links}]}`；category 为 link/attachment/unsubscribe，固定顺序；退订组不暴露逐收件人 URL：单活动一条 link_id=0、url 为空的汇总行，跨活动每个活动一条；明细行含 link_id、url、category 等，跨活动另有活动身份；analytics |
 | GET | `/api/campaigns/{id}/report/geo` | `/api/campaigns/report/geo` | enabled、total_opens、located_opens、unknown_opens、locations；analytics |
 | GET | `/api/campaigns/{id}/report/recipients` | `/api/campaigns/report/recipients` | 客户投递状态、发送时间、打开/点击/退信与最后互动；分页；recipients；`recipient_status` 可能为 `failed` |
 | GET | `/api/campaigns/{id}/unsubscribes` | — | 确认/点击退订明细，见下方退订小节；recipients |
@@ -378,12 +378,15 @@ CLI 蓝本模式重新 POST 创建新受众草稿；与服务端 clone 的快照
 | search | recipients | 姓名/邮箱文本搜索 |
 | opened / clicked / bounced | recipients | yes / no / all，默认 all，不能传 true/false 代替 yes/no |
 | link_id | recipients | 非负整数，按指定链接点击筛选 |
+| link_category | recipients | `link` / `attachment` / `unsubscribe`，按点击过的链接分类筛选；退订汇总行用它下钻 |
 | sort_by | 单活动 recipients | email、view_count、click_count、sent_at、last_engaged_at |
 | sort_by | 跨活动 recipients | 上述字段另有 campaign_subject、bounce_count |
 | order | recipients | ASC / DESC，默认 DESC；默认按 last_engaged_at 排序 |
 
 注意：summary 报表本身不返回 `unsubscribes`/`unsubscribe_clicks`；
 退订人数在活动列表/详情/running stats 对象中，或读独立退订端点。
+links 报表按网站链接、附件链接、退订链接三类分组，三类始终按此顺序返回（无点击时为 0 和空明细）；
+明细每类最多 50 条，类别合计覆盖范围内全部点击；退订链接不暴露逐收件人 URL，只给汇总行（单活动一条，跨活动每个活动一条）。
 recipients 报表也不返回退订/确认时间，只有投递、打开、点击、退信和最后互动。
 
 日期不会自动扩展到全天：数据库直接比较事件/发送时间，边界是 `>= from` 且 `<= to`。

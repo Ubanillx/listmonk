@@ -3,8 +3,10 @@
 -- URLs remain globally deduplicated, while campaign_links records which
 -- campaign actually emitted each tracking URL. The association is deliberately
 -- separate from links because the same destination can appear in many campaigns.
+-- category is set when the URL is first registered and kept on conflict so a
+-- later send under a changed root URL cannot reclassify historical links.
 WITH link AS (
-    INSERT INTO links (uuid, url) VALUES($1, $2)
+    INSERT INTO links (uuid, url, category) VALUES($1, $2, $3)
     ON CONFLICT (url) DO UPDATE SET url=EXCLUDED.url
     RETURNING id, uuid
 ), relation AS (
@@ -12,7 +14,7 @@ WITH link AS (
     SELECT c.id, l.id
     FROM campaigns c
     CROSS JOIN link l
-    WHERE c.uuid = $3::UUID
+    WHERE c.uuid = $4::UUID
     ON CONFLICT (campaign_id, link_id) DO NOTHING
 	RETURNING campaign_id
 )

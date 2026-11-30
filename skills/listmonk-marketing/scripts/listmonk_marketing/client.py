@@ -366,7 +366,7 @@ class ListmonkClient:
             params={"from": from_date, "to": to_date},
         )
 
-    def get_report_links(self, campaign_id: int, from_date: str, to_date: str) -> Any:
+    def get_report_links(self, campaign_id: int, from_date: str, to_date: str) -> dict[str, Any]:
         return self.request(
             "GET",
             f"/api/campaigns/{campaign_id}/report/links",

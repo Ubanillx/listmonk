@@ -31,7 +31,7 @@ const trackingLegacySchema = `
 		organization_id BIGINT, email_snapshot TEXT NOT NULL DEFAULT '', name_snapshot TEXT NOT NULL DEFAULT '',
 		status campaign_recipient_status NOT NULL, updated_at TIMESTAMPTZ NOT NULL);
 	CREATE TABLE campaign_views (id BIGSERIAL PRIMARY KEY, campaign_id INT, customer_id INT, created_at TIMESTAMPTZ DEFAULT NOW());
-	CREATE TABLE links (id SERIAL PRIMARY KEY, uuid UUID NOT NULL, url TEXT NOT NULL);
+	CREATE TABLE links (id SERIAL PRIMARY KEY, uuid UUID NOT NULL, url TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'link');
 	CREATE TABLE campaign_links (campaign_id INT NOT NULL, link_id INT NOT NULL);
 	CREATE TABLE link_clicks (id BIGSERIAL PRIMARY KEY, campaign_id INT, customer_id INT, link_id INT, created_at TIMESTAMPTZ DEFAULT NOW());
 	CREATE TABLE bounces (id SERIAL PRIMARY KEY, campaign_id INT, customer_id INT, pool_contact_id BIGINT,
@@ -200,8 +200,8 @@ func TestMigrationV6_46_0Tracking(t *testing.T) {
 		query string
 		args  []any
 	}{
-		{"one campaign", "query-campaign-report-recipients", []any{1, "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, true, int64(7)}},
-		{"multiple campaigns", "query-campaigns-report-recipients", []any{pq.Array([]int{1}), "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, true, int64(7)}},
+		{"one campaign", "query-campaign-report-recipients", []any{1, "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, true, int64(7), ""}},
+		{"multiple campaigns", "query-campaigns-report-recipients", []any{pq.Array([]int{1}), "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, true, int64(7), ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			query := strings.ReplaceAll(trackingQuery(t, "campaigns.sql", tc.query), "%order%", "last_engaged_at DESC NULLS LAST")
@@ -213,10 +213,10 @@ func TestMigrationV6_46_0Tracking(t *testing.T) {
 				if len(rows) != 2 || rows[0].Total != 2 || rows[1].Total != 2 || rows[0].ViewCount != 1 || rows[1].ViewCount != 1 {
 					t.Fatalf("unexpected recipient detail: %+v", rows)
 				}
-				if err := db.Select(&rows, query, 1, "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, true, int64(8)); err != nil || len(rows) != 1 || rows[0].PoolContactID != 0 {
+				if err := db.Select(&rows, query, 1, "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, true, int64(8), ""); err != nil || len(rows) != 1 || rows[0].PoolContactID != 0 {
 					t.Fatalf("organization scope: rows=%+v err=%v", rows, err)
 				}
-				if err := db.Select(&rows, query, 1, "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, false, int64(7)); err != nil || len(rows) != 1 || rows[0].PoolContactID != 0 {
+				if err := db.Select(&rows, query, 1, "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, false, int64(7), ""); err != nil || len(rows) != 1 || rows[0].PoolContactID != 0 {
 					t.Fatalf("pool permission gate: rows=%+v err=%v", rows, err)
 				}
 			} else {
@@ -227,7 +227,7 @@ func TestMigrationV6_46_0Tracking(t *testing.T) {
 				if len(rows) != 2 || rows[0].Total != 2 || rows[1].Total != 2 {
 					t.Fatalf("unexpected cross-campaign recipient detail: %+v", rows)
 				}
-				if err := db.Select(&rows, query, pq.Array([]int{1}), "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, true, int64(8)); err != nil || len(rows) != 1 || rows[0].PoolContactID != 0 {
+				if err := db.Select(&rows, query, pq.Array([]int{1}), "2000-01-01", "2100-01-01", "", "all", "all", "all", 0, 0, 20, true, int64(8), ""); err != nil || len(rows) != 1 || rows[0].PoolContactID != 0 {
 					t.Fatalf("cross-campaign organization scope: rows=%+v err=%v", rows, err)
 				}
 			}

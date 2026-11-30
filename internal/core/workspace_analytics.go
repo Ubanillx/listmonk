@@ -321,64 +321,123 @@ func (c *Core) GetWorkspaceCampaignsReportSeries(access models.WorkspaceAccess, 
 	}, nil
 }
 
-func (c *Core) GetWorkspaceCampaignReportLinks(access models.WorkspaceAccess, campID int, fromDate, toDate string, individualTracking bool) ([]models.CampaignReportLinkRow, error) {
+var campaignReportLinkCategoryOrder = []string{
+	models.LinkCategoryLink, models.LinkCategoryAttachment, models.LinkCategoryUnsubscribe,
+}
+
+func (c *Core) GetWorkspaceCampaignReportLinks(access models.WorkspaceAccess, campID int, fromDate, toDate string, individualTracking bool) (models.CampaignReportLinks, error) {
 	if err := validateWorkspaceAnalyticsDates(c, fromDate, toDate); err != nil {
-		return nil, err
+		return models.CampaignReportLinks{}, err
 	}
 	if campID < 1 {
-		return []models.CampaignReportLinkRow{}, nil
+		return models.CampaignReportLinks{Categories: []models.CampaignReportLinkCategory{}}, nil
 	}
 	scope, scopeArgs := workspaceReadPredicate(access, "scoped_campaign", 4)
 	uniqueExpr := "COUNT(DISTINCT lc.customer_id) + COUNT(DISTINCT lc.pool_contact_id)"
 	if !individualTracking {
 		uniqueExpr = "0"
 	}
-	stmt := fmt.Sprintf(`
-		WITH %s
-		SELECT links.id AS link_id, links.url, COUNT(*) AS total_clicks,
-			%s AS unique_clickers
-		FROM link_clicks lc
-		JOIN scoped_campaigns sc ON sc.id = lc.campaign_id
-		LEFT JOIN links ON links.id = lc.link_id
-		WHERE lc.campaign_id = $1 AND lc.created_at >= $2 AND lc.created_at <= $3
-		GROUP BY links.id, links.url
-		ORDER BY total_clicks DESC, links.url ASC LIMIT 50`, workspaceCampaignScopeCTE(scope), uniqueExpr)
 	args := []any{campID, fromDate, toDate}
 	args = append(args, scopeArgs...)
-	var raw []models.CampaignReportLinkRowDB
-	if err := c.db.Select(&raw, stmt, args...); err != nil {
-		return nil, workspaceQueryError("fetching campaign report links", err)
+
+	totalsStmt := fmt.Sprintf(`
+		WITH %s
+		SELECT links.category, COUNT(*) AS total_clicks, %s AS unique_clickers
+		FROM link_clicks lc
+		JOIN scoped_campaigns sc ON sc.id = lc.campaign_id
+		JOIN links ON links.id = lc.link_id
+		WHERE lc.campaign_id = $1 AND lc.created_at >= $2 AND lc.created_at <= $3
+		GROUP BY links.category`, workspaceCampaignScopeCTE(scope), uniqueExpr)
+	var totals []models.LinkCategoryTotalDB
+	if err := c.db.Select(&totals, totalsStmt, args...); err != nil {
+		return models.CampaignReportLinks{}, workspaceQueryError("fetching campaign report link totals", err)
 	}
+
+	rowsStmt := fmt.Sprintf(`
+		WITH %s,
+		ranked AS (
+			SELECT links.id AS link_id, links.url, links.category, COUNT(*) AS total_clicks,
+				%s AS unique_clickers,
+				ROW_NUMBER() OVER (
+					PARTITION BY links.category ORDER BY COUNT(*) DESC, links.url ASC
+				) AS rn
+			FROM link_clicks lc
+			JOIN scoped_campaigns sc ON sc.id = lc.campaign_id
+			JOIN links ON links.id = lc.link_id
+			WHERE lc.campaign_id = $1 AND lc.created_at >= $2 AND lc.created_at <= $3
+			GROUP BY links.id, links.url, links.category
+		)
+		SELECT link_id, url, category, total_clicks, unique_clickers
+		FROM ranked WHERE rn <= 50 AND category <> '%s'
+		ORDER BY category, rn`, workspaceCampaignScopeCTE(scope), uniqueExpr, models.LinkCategoryUnsubscribe)
+	var raw []models.CampaignReportLinkRowDB
+	if err := c.db.Select(&raw, rowsStmt, args...); err != nil {
+		return models.CampaignReportLinks{}, workspaceQueryError("fetching campaign report links", err)
+	}
+
 	summary, err := c.GetWorkspaceCampaignReportSummary(access, campID, fromDate, toDate, individualTracking)
 	if err != nil {
-		return nil, err
+		return models.CampaignReportLinks{}, err
 	}
-	out := make([]models.CampaignReportLinkRow, 0, len(raw))
+
+	rowsByCategory := make(map[string][]models.CampaignReportLinkRow, len(campaignReportLinkCategoryOrder))
 	for _, row := range raw {
-		item := models.CampaignReportLinkRow{LinkID: row.LinkID, URL: row.URL, TotalClicks: row.TotalClicks}
+		item := models.CampaignReportLinkRow{
+			LinkID: row.LinkID, URL: row.URL, Category: row.Category, TotalClicks: row.TotalClicks,
+		}
 		if individualTracking {
 			item.UniqueClickers = intPtr(row.UniqueClickers)
 			item.UniqueClickRate = ratePtr(row.UniqueClickers, summary.Sent)
 		}
-		out = append(out, item)
+		rowsByCategory[row.Category] = append(rowsByCategory[row.Category], item)
+	}
+	totalsByCategory := make(map[string]models.LinkCategoryTotalDB, len(totals))
+	for _, total := range totals {
+		totalsByCategory[total.Category] = total
+	}
+
+	out := models.CampaignReportLinks{Categories: make([]models.CampaignReportLinkCategory, 0, len(campaignReportLinkCategoryOrder))}
+	for _, category := range campaignReportLinkCategoryOrder {
+		total := totalsByCategory[category]
+		item := models.CampaignReportLinkCategory{
+			Category:    category,
+			TotalClicks: total.TotalClicks,
+			Links:       rowsByCategory[category],
+		}
+		if item.Links == nil {
+			item.Links = []models.CampaignReportLinkRow{}
+		}
+		if individualTracking {
+			item.UniqueClickers = intPtr(total.UniqueClickers)
+			item.UniqueClickRate = ratePtr(total.UniqueClickers, summary.Sent)
+		}
+		if category == models.LinkCategoryUnsubscribe && total.TotalClicks > 0 {
+			// Per-recipient unsubscribe URLs are never listed; one aggregate row
+			// keeps the group drillable by category.
+			pseudo := models.CampaignReportLinkRow{
+				Category: category, TotalClicks: total.TotalClicks,
+				UniqueClickers: item.UniqueClickers, UniqueClickRate: item.UniqueClickRate,
+			}
+			item.Links = append(item.Links, pseudo)
+		}
+		out.Categories = append(out.Categories, item)
 	}
 	return out, nil
 }
 
-func (c *Core) GetWorkspaceCampaignsReportLinks(access models.WorkspaceAccess, campIDs []int, fromDate, toDate string, individualTracking bool) ([]models.CampaignsReportLinkRow, error) {
+func (c *Core) GetWorkspaceCampaignsReportLinks(access models.WorkspaceAccess, campIDs []int, fromDate, toDate string, individualTracking bool) (models.CampaignsReportLinks, error) {
 	if err := validateWorkspaceAnalyticsDates(c, fromDate, toDate); err != nil {
-		return nil, err
+		return models.CampaignsReportLinks{}, err
 	}
 	if len(campIDs) == 0 {
-		return []models.CampaignsReportLinkRow{}, nil
+		return models.CampaignsReportLinks{Categories: []models.CampaignsReportLinkCategory{}}, nil
 	}
 	scope, scopeArgs := workspaceReadPredicate(access, "scoped_campaign", 4)
 	uniqueExpr := "COUNT(DISTINCT lc.customer_id) + COUNT(DISTINCT lc.pool_contact_id)"
 	if !individualTracking {
 		uniqueExpr = "0"
 	}
-	stmt := fmt.Sprintf(`
-		WITH %s,
+	sentCTE := `
 		sent AS (
 			SELECT campaign_id, COUNT(*) AS sent FROM (
 				SELECT campaign_id, sent_at FROM campaign_recipients
@@ -386,43 +445,109 @@ func (c *Core) GetWorkspaceCampaignsReportLinks(access models.WorkspaceAccess, c
 			) recipients
 			WHERE campaign_id = ANY($1::INT[]) AND sent_at IS NOT NULL
 				AND sent_at >= $2 AND sent_at <= $3 GROUP BY campaign_id
-		)
-		SELECT lc.campaign_id, c.name AS campaign_name, c.subject AS campaign_subject,
-			links.id AS link_id, links.url, COUNT(*) AS total_clicks,
-			%s AS unique_clickers, COALESCE(sent.sent, 0) AS sent
-		FROM link_clicks lc
-		JOIN scoped_campaigns sc ON sc.id = lc.campaign_id
-		JOIN campaigns c ON c.id = lc.campaign_id
-		LEFT JOIN links ON links.id = lc.link_id
-		LEFT JOIN sent ON sent.campaign_id = lc.campaign_id
-		WHERE lc.campaign_id = ANY($1::INT[])
-			AND lc.created_at >= $2 AND lc.created_at <= $3
-		GROUP BY lc.campaign_id, c.name, c.subject, links.id, links.url, sent.sent
-		ORDER BY total_clicks DESC, c.name ASC, links.url ASC LIMIT 200`, workspaceCampaignScopeCTE(scope), uniqueExpr)
+		)`
 	args := []any{pq.Array(campIDs), fromDate, toDate}
 	args = append(args, scopeArgs...)
-	var raw []models.CampaignsReportLinkRowDB
-	if err := c.db.Select(&raw, stmt, args...); err != nil {
-		return nil, workspaceQueryError("fetching campaigns report links", err)
+
+	totalsStmt := fmt.Sprintf(`
+		WITH %s, %s
+		SELECT links.category, COUNT(*) AS total_clicks, %s AS unique_clickers,
+			(SELECT COALESCE(SUM(sent), 0)::INT FROM sent) AS sent
+		FROM link_clicks lc
+		JOIN scoped_campaigns sc ON sc.id = lc.campaign_id
+		JOIN links ON links.id = lc.link_id
+		WHERE lc.campaign_id = ANY($1::INT[])
+			AND lc.created_at >= $2 AND lc.created_at <= $3
+		GROUP BY links.category`, workspaceCampaignScopeCTE(scope), sentCTE, uniqueExpr)
+	var totals []models.LinkCategoryTotalDB
+	if err := c.db.Select(&totals, totalsStmt, args...); err != nil {
+		return models.CampaignsReportLinks{}, workspaceQueryError("fetching campaigns report link totals", err)
 	}
-	out := make([]models.CampaignsReportLinkRow, 0, len(raw))
+
+	rowsStmt := fmt.Sprintf(`
+		WITH %s, %s,
+		clicked AS (
+			SELECT lc.campaign_id, c.name AS campaign_name, c.subject AS campaign_subject,
+				links.category,
+				CASE WHEN links.category = '%s' THEN 0 ELSE links.id END AS link_id,
+				CASE WHEN links.category = '%s' THEN '' ELSE links.url END AS url,
+				COUNT(*) AS total_clicks,
+				%s AS unique_clickers, COALESCE(sent.sent, 0) AS sent
+			FROM link_clicks lc
+			JOIN scoped_campaigns sc ON sc.id = lc.campaign_id
+			JOIN campaigns c ON c.id = lc.campaign_id
+			JOIN links ON links.id = lc.link_id
+			LEFT JOIN sent ON sent.campaign_id = lc.campaign_id
+			WHERE lc.campaign_id = ANY($1::INT[])
+				AND lc.created_at >= $2 AND lc.created_at <= $3
+			GROUP BY lc.campaign_id, c.name, c.subject, links.category,
+				(CASE WHEN links.category = '%s' THEN 0 ELSE links.id END),
+				(CASE WHEN links.category = '%s' THEN '' ELSE links.url END),
+				sent.sent
+		), ranked AS (
+			SELECT clicked.*, ROW_NUMBER() OVER (
+				PARTITION BY category
+				ORDER BY total_clicks DESC, campaign_name ASC, url ASC
+			) AS rn
+			FROM clicked
+		)
+		SELECT campaign_id, campaign_name, campaign_subject, category, link_id, url,
+			total_clicks, unique_clickers, sent
+		FROM ranked WHERE rn <= 50
+		ORDER BY CASE category
+				WHEN '%s' THEN 0 WHEN '%s' THEN 1 ELSE 2 END,
+			rn`, workspaceCampaignScopeCTE(scope), sentCTE,
+		models.LinkCategoryUnsubscribe, models.LinkCategoryUnsubscribe, uniqueExpr,
+		models.LinkCategoryUnsubscribe, models.LinkCategoryUnsubscribe,
+		models.LinkCategoryLink, models.LinkCategoryAttachment)
+	var raw []models.CampaignsReportLinkRowDB
+	if err := c.db.Select(&raw, rowsStmt, args...); err != nil {
+		return models.CampaignsReportLinks{}, workspaceQueryError("fetching campaigns report links", err)
+	}
+
+	rowsByCategory := make(map[string][]models.CampaignsReportLinkRow, len(campaignReportLinkCategoryOrder))
 	for _, row := range raw {
-		item := models.CampaignsReportLinkRow{CampaignID: row.CampaignID, CampaignName: row.CampaignName, CampaignSubject: row.CampaignSubject, LinkID: row.LinkID, URL: row.URL, TotalClicks: row.TotalClicks}
+		item := models.CampaignsReportLinkRow{
+			CampaignID: row.CampaignID, CampaignName: row.CampaignName, CampaignSubject: row.CampaignSubject,
+			LinkID: row.LinkID, URL: row.URL, Category: row.Category, TotalClicks: row.TotalClicks,
+		}
 		if individualTracking {
 			item.UniqueClickers = intPtr(row.UniqueClickers)
 			item.UniqueClickRate = ratePtr(row.UniqueClickers, row.Sent)
 		}
-		out = append(out, item)
+		rowsByCategory[row.Category] = append(rowsByCategory[row.Category], item)
+	}
+	totalsByCategory := make(map[string]models.LinkCategoryTotalDB, len(totals))
+	for _, total := range totals {
+		totalsByCategory[total.Category] = total
+	}
+
+	out := models.CampaignsReportLinks{Categories: make([]models.CampaignsReportLinkCategory, 0, len(campaignReportLinkCategoryOrder))}
+	for _, category := range campaignReportLinkCategoryOrder {
+		total := totalsByCategory[category]
+		item := models.CampaignsReportLinkCategory{
+			Category:    category,
+			TotalClicks: total.TotalClicks,
+			Links:       rowsByCategory[category],
+		}
+		if item.Links == nil {
+			item.Links = []models.CampaignsReportLinkRow{}
+		}
+		if individualTracking {
+			item.UniqueClickers = intPtr(total.UniqueClickers)
+			item.UniqueClickRate = ratePtr(total.UniqueClickers, total.Sent)
+		}
+		out.Categories = append(out.Categories, item)
 	}
 	return out, nil
 }
 
 // scopeReportRecipientQuery adds a statement-local campaign scope to the
-// existing report recipient SQL.  The original query has twelve arguments; scope
-// placeholders therefore begin at $13 and cannot collide with filters,
+// existing report recipient SQL.  The original query has thirteen arguments;
+// scope placeholders therefore begin at $14 and cannot collide with filters,
 // pagination, or the user-provided sort expression.
 func scopeReportRecipientQuery(base string, access models.WorkspaceAccess, multi bool) (string, []any) {
-	scope, args := workspaceManagedCampaignPredicate(access, "scoped_campaign", 13)
+	scope, args := workspaceManagedCampaignPredicate(access, "scoped_campaign", 14)
 	stmt := strings.Replace(base, "WITH view_stats AS (",
 		"WITH "+workspaceCampaignScopeCTE(scope)+", view_stats AS (", 1)
 	if multi {
@@ -453,7 +578,7 @@ func (c *Core) QueryWorkspaceCampaignReportRecipients(access models.WorkspaceAcc
 	if access.PlatformAdmin {
 		poolOrgID = -1
 	}
-	args := []any{campID, fromDate, toDate, search, normalizeReportTriState(filters.Opened), normalizeReportTriState(filters.Clicked), normalizeReportTriState(filters.Bounced), filters.LinkID, offset, limit, includePool, poolOrgID}
+	args := []any{campID, fromDate, toDate, search, normalizeReportTriState(filters.Opened), normalizeReportTriState(filters.Clicked), normalizeReportTriState(filters.Bounced), filters.LinkID, offset, limit, includePool, poolOrgID, filters.LinkCategory}
 	args = append(args, scopeArgs...)
 	var out []models.CampaignReportRecipientRow
 	if err := c.db.Select(&out, stmt, args...); err != nil {
@@ -483,7 +608,7 @@ func (c *Core) QueryWorkspaceCampaignsReportRecipients(access models.WorkspaceAc
 	if access.PlatformAdmin {
 		poolOrgID = -1
 	}
-	args := []any{pq.Array(campIDs), fromDate, toDate, search, normalizeReportTriState(filters.Opened), normalizeReportTriState(filters.Clicked), normalizeReportTriState(filters.Bounced), filters.LinkID, offset, limit, includePool, poolOrgID}
+	args := []any{pq.Array(campIDs), fromDate, toDate, search, normalizeReportTriState(filters.Opened), normalizeReportTriState(filters.Clicked), normalizeReportTriState(filters.Bounced), filters.LinkID, offset, limit, includePool, poolOrgID, filters.LinkCategory}
 	args = append(args, scopeArgs...)
 	var out []models.CampaignsReportRecipientRow
 	if err := c.db.Select(&out, stmt, args...); err != nil {

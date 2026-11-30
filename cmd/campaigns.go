@@ -1874,6 +1874,15 @@ func (a *App) GetCampaignsReportLinks(c echo.Context) error {
 	return c.JSON(http.StatusOK, okResp{out})
 }
 
+// campaignReportLinkCategory validates the link_category recipient filter.
+func (a *App) campaignReportLinkCategory(c echo.Context) (string, error) {
+	category := c.QueryParam("link_category")
+	if category != "" && !models.ValidLinkCategory(category) {
+		return "", echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("analytics.invalidLinkCategory"))
+	}
+	return category, nil
+}
+
 func (a *App) GetCampaignReportRecipients(c echo.Context) error {
 	access, err := a.workspaceAccess(c)
 	if err != nil {
@@ -1908,18 +1917,23 @@ func (a *App) GetCampaignReportRecipients(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidID"))
 		}
 	}
+	linkCategory, err := a.campaignReportLinkCategory(c)
+	if err != nil {
+		return err
+	}
 
 	pg := a.pg.NewFromURL(c.Request().URL.Query())
 	user := auth.GetUser(c)
 	includePool := requireLegacyPermission(user, auth.PermPoolsGet) == nil
 	out, total, err := a.core.QueryWorkspaceCampaignReportRecipients(access, id, from, to, models.CampaignReportRecipientFilters{
-		Search:  c.QueryParam("search"),
-		Opened:  c.QueryParam("opened"),
-		Clicked: c.QueryParam("clicked"),
-		Bounced: c.QueryParam("bounced"),
-		LinkID:  linkID,
-		SortBy:  c.QueryParam("sort_by"),
-		Order:   c.QueryParam("order"),
+		Search:       c.QueryParam("search"),
+		Opened:       c.QueryParam("opened"),
+		Clicked:      c.QueryParam("clicked"),
+		Bounced:      c.QueryParam("bounced"),
+		LinkID:       linkID,
+		LinkCategory: linkCategory,
+		SortBy:       c.QueryParam("sort_by"),
+		Order:        c.QueryParam("order"),
 	}, pg.Offset, pg.Limit, includePool)
 	if err != nil {
 		return err
@@ -1973,18 +1987,23 @@ func (a *App) GetCampaignsReportRecipients(c echo.Context) error {
 			return echo.NewHTTPError(http.StatusBadRequest, a.i18n.T("globals.messages.invalidID"))
 		}
 	}
+	linkCategory, err := a.campaignReportLinkCategory(c)
+	if err != nil {
+		return err
+	}
 
 	pg := a.pg.NewFromURL(c.Request().URL.Query())
 	user := auth.GetUser(c)
 	includePool := requireLegacyPermission(user, auth.PermPoolsGet) == nil
 	out, total, err := a.core.QueryWorkspaceCampaignsReportRecipients(access, ids, from, to, models.CampaignReportRecipientFilters{
-		Search:  c.QueryParam("search"),
-		Opened:  c.QueryParam("opened"),
-		Clicked: c.QueryParam("clicked"),
-		Bounced: c.QueryParam("bounced"),
-		LinkID:  linkID,
-		SortBy:  c.QueryParam("sort_by"),
-		Order:   c.QueryParam("order"),
+		Search:       c.QueryParam("search"),
+		Opened:       c.QueryParam("opened"),
+		Clicked:      c.QueryParam("clicked"),
+		Bounced:      c.QueryParam("bounced"),
+		LinkID:       linkID,
+		LinkCategory: linkCategory,
+		SortBy:       c.QueryParam("sort_by"),
+		Order:        c.QueryParam("order"),
 	}, pg.Offset, pg.Limit, includePool)
 	if err != nil {
 		return err

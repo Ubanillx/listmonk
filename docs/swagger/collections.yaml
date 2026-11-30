@@ -2227,9 +2227,12 @@ paths:
                 type: object
                 properties:
                   data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/CampaignReportLink"
+                    type: object
+                    properties:
+                      categories:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/CampaignReportLinkCategory"
 
   "/campaigns/{campaign_id}/report/recipients":
     get:
@@ -2281,6 +2284,12 @@ paths:
           name: link_id
           schema:
             type: integer
+        - in: query
+          name: link_category
+          description: Filter recipients who clicked any link of this category.
+          schema:
+            type: string
+            enum: [link, attachment, unsubscribe]
       responses:
         "200":
           description: recipient-level campaign analytics
@@ -4574,6 +4583,9 @@ components:
           type: integer
         url:
           type: string
+        category:
+          type: string
+          enum: [link, attachment, unsubscribe]
         total_clicks:
           type: integer
         unique_clickers:
@@ -4583,6 +4595,26 @@ components:
           type: number
           format: double
           nullable: true
+
+    CampaignReportLinkCategory:
+      type: object
+      properties:
+        category:
+          type: string
+          enum: [link, attachment, unsubscribe]
+        total_clicks:
+          type: integer
+        unique_clickers:
+          type: integer
+          nullable: true
+        unique_click_rate:
+          type: number
+          format: double
+          nullable: true
+        links:
+          type: array
+          items:
+            $ref: "#/components/schemas/CampaignReportLink"
 
     CampaignReportRecipient:
       type: object

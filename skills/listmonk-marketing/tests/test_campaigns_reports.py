@@ -28,8 +28,8 @@ class ReportClient:
     def get_report_timeseries(self, campaign_id: int, report_from: str, report_to: str) -> dict[str, object]:
         return {"views": [], "clicks": [], "bounces": []}
 
-    def get_report_links(self, campaign_id: int, report_from: str, report_to: str) -> list[dict[str, object]]:
-        return [{"url": "https://example.com", "total_clicks": 1}]
+    def get_report_links(self, campaign_id: int, report_from: str, report_to: str) -> dict[str, object]:
+        return {"categories": [{"category": "link", "total_clicks": 1, "links": []}]}
 
     def get_report_recipients(self, campaign_id: int, report_from: str, report_to: str, per_page: int) -> dict[str, object]:
         raise APIError(403, "recipient detail unavailable")

@@ -67,40 +67,51 @@ func (m *Manager) NewCampaignMessage(c *models.Campaign, s models.Customer) (Cam
 // campaign template or a custom customer attribute, which are unavailable
 // while the campaign body is compiled.
 func (m *Manager) autoTrackMessageLinks(msg *CampaignMessage) {
-	if msg == nil || msg.Campaign == nil || !msg.Campaign.AutoTrackLinks ||
-		msg.Campaign.ContentType == models.CampaignContentTypePlain || m.cfg.DisableTracking {
+	if msg == nil || msg.Campaign == nil {
 		return
 	}
+	msg.body = m.autoTrackLinks(msg.body, msg.Campaign, msg.Customer.UUID)
+}
 
-	body := string(msg.body)
-	matches := reAutoTrackHREF.FindAllStringSubmatchIndex(body, -1)
+// autoTrackLinks rewrites absolute hrefs into tracking links. Hrefs that
+// already point at this campaign and recipient's tracking URL are left
+// untouched, so a body can be tracked again after the send-time attachment
+// section is spliced in.
+func (m *Manager) autoTrackLinks(body []byte, c *models.Campaign, subUUID string) []byte {
+	if c == nil || !c.AutoTrackLinks ||
+		c.ContentType == models.CampaignContentTypePlain || m.cfg.DisableTracking {
+		return body
+	}
+
+	src := string(body)
+	matches := reAutoTrackHREF.FindAllStringSubmatchIndex(src, -1)
 	if len(matches) == 0 {
-		return
+		return body
 	}
 
-	subUUID := m.trackingCustomerUUID(msg.Customer.UUID)
+	trackedSubUUID := m.trackingCustomerUUID(subUUID)
 	var (
 		out  strings.Builder
 		last int
 	)
-	out.Grow(len(body))
+	out.Grow(len(src))
 	for _, match := range matches {
 		start, end := match[0], match[1]
 		urlStart, urlEnd := match[6], match[7]
-		url := body[urlStart:urlEnd]
+		url := src[urlStart:urlEnd]
 
-		out.WriteString(body[last:start])
-		if m.isCampaignTrackingURL(url, msg.Campaign.UUID, subUUID) {
-			out.WriteString(body[start:end])
+		out.WriteString(src[last:start])
+		if m.isCampaignTrackingURL(url, c.UUID, trackedSubUUID) {
+			out.WriteString(src[start:end])
 		} else {
-			out.WriteString(body[start:urlStart])
-			out.WriteString(m.trackLink(url, msg.Campaign.UUID, subUUID))
-			out.WriteString(body[urlEnd:end])
+			out.WriteString(src[start:urlStart])
+			out.WriteString(m.trackLink(url, c.UUID, trackedSubUUID))
+			out.WriteString(src[urlEnd:end])
 		}
 		last = end
 	}
-	out.WriteString(body[last:])
-	msg.body = []byte(out.String())
+	out.WriteString(src[last:])
+	return []byte(out.String())
 }
 
 func (m *Manager) trackingCustomerUUID(subUUID string) string {
@@ -183,6 +194,19 @@ func (m *CampaignMessage) linkAttachments(rootURL string, preview bool) ([]byte,
 	c := m.Campaign
 	return linkMediaAttachments(m.body, m.altBody, c.Attachments, rootURL, c.ContentType == models.CampaignContentTypePlain,
 		!preview, preview, c.AttachmentLang, attachmentSlotComment(c.AttachmentSlot))
+}
+
+// linkCampaignBody links media attachments and then click-tracks the resulting
+// body. The attachment section is spliced in only here, at send time, so its
+// links miss the per-recipient tracking pass in NewCampaignMessage. Test sends
+// have no delivery pipe and their recipients may not be in the campaign
+// snapshot, where tracked clicks would be rejected; they keep direct links.
+func (m *Manager) linkCampaignBody(msg *CampaignMessage) ([]byte, []byte, []models.Attachment, error) {
+	body, altBody, attachments, err := msg.linkAttachments(m.cfg.RootURL, false)
+	if err != nil || msg.pipe == nil {
+		return body, altBody, attachments, err
+	}
+	return m.autoTrackLinks(body, msg.Campaign, msg.Customer.UUID), altBody, attachments, nil
 }
 
 // PreviewBodyWithAttachments renders library links without minting delivery URLs.

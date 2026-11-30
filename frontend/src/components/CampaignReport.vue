@@ -125,22 +125,38 @@
       <div v-if="trackingDisabled" class="notification is-light">
         {{ $t('analytics.trackingChartsUnavailable') }}
       </div>
-      <b-table v-else :data="links" :loading="loading.links" hoverable>
-        <b-table-column v-slot="props" field="url" :label="$t('globals.terms.url')">
-          <a href="#" @click.prevent="applyLinkFilter(props.row)">
-            {{ props.row.url }}
-          </a>
-        </b-table-column>
-        <b-table-column v-slot="props" field="totalClicks" :label="$t('analytics.totalClicks')" numeric>
-          {{ props.row.totalClicks }}
-        </b-table-column>
-        <b-table-column v-slot="props" field="uniqueClickers" :label="$t('analytics.uniqueClicks')" numeric>
-          {{ formatMetric(props.row.uniqueClickers) }}
-        </b-table-column>
-        <b-table-column v-slot="props" field="uniqueClickRate" :label="$t('analytics.uniqueClickRate')" numeric>
-          {{ formatRate(props.row.uniqueClickRate) }}
-        </b-table-column>
-      </b-table>
+      <div v-else-if="loading.links" class="has-text-grey has-text-centered p-5">
+        <b-loading :active="loading.links" :is-full-page="false" />
+      </div>
+      <template v-else>
+        <div v-for="group in links" :key="group.category" class="link-category">
+          <div class="link-category-header">
+            <span class="link-category-title">{{ linkCategoryLabel(group.category) }}</span>
+            <span class="link-category-meta">
+              {{ $t('analytics.totalClicks') }} <strong>{{ group.totalClicks }}</strong>
+              <template v-if="individualTracking">
+                · {{ $t('analytics.uniqueClicks') }} <strong>{{ formatMetric(group.uniqueClickers) }}</strong>
+              </template>
+            </span>
+          </div>
+          <b-table v-if="group.links.length" :data="group.links" hoverable>
+            <b-table-column v-slot="props" field="url" :label="$t('globals.terms.url')">
+              <a href="#" @click.prevent="applyLinkFilter(props.row, group.category)">
+                {{ props.row.url || linkCategoryLabel(group.category) }}
+              </a>
+            </b-table-column>
+            <b-table-column v-slot="props" field="totalClicks" :label="$t('analytics.totalClicks')" numeric>
+              {{ props.row.totalClicks }}
+            </b-table-column>
+            <b-table-column v-slot="props" field="uniqueClickers" :label="$t('analytics.uniqueClicks')" numeric>
+              {{ formatMetric(props.row.uniqueClickers) }}
+            </b-table-column>
+            <b-table-column v-slot="props" field="uniqueClickRate" :label="$t('analytics.uniqueClickRate')" numeric>
+              {{ formatRate(props.row.uniqueClickRate) }}
+            </b-table-column>
+          </b-table>
+        </div>
+      </template>
     </section>
 
     <section class="report-section">
@@ -340,6 +356,7 @@ export default Vue.extend({
         clicked: 'all',
         bounced: 'all',
         linkID: 0,
+        linkCategory: '',
       },
       recipientQuery: {
         page: 1,
@@ -355,6 +372,10 @@ export default Vue.extend({
 
     trackingDisabled() {
       return this.serverConfig.privacy.disable_tracking;
+    },
+
+    individualTracking() {
+      return this.serverConfig.privacy.individual_tracking;
     },
 
     canReadCustomers() {
@@ -446,12 +467,17 @@ export default Vue.extend({
     },
 
     activeLinkLabel() {
+      if (this.filters.linkCategory) {
+        return this.linkCategoryLabel(this.filters.linkCategory);
+      }
       if (!this.filters.linkID) {
         return '';
       }
 
-      const row = this.links.find((item) => item.linkId === this.filters.linkID);
-      return row ? row.url : '';
+      const row = this.links
+        .flatMap((group) => group.links)
+        .find((item) => item.linkId === this.filters.linkID);
+      return row ? (row.url || this.linkCategoryLabel(row.category)) : '';
     },
   },
 
@@ -507,6 +533,7 @@ export default Vue.extend({
       this.filters.clicked = 'all';
       this.filters.bounced = 'all';
       this.filters.linkID = 0;
+      this.filters.linkCategory = '';
       this.recipientQuery.page = 1;
       this.recipientQuery.sortBy = 'last_engaged_at';
       this.recipientQuery.order = 'desc';
@@ -527,6 +554,7 @@ export default Vue.extend({
         clicked: this.filters.clicked,
         bounced: this.filters.bounced,
         link_id: this.filters.linkID,
+        ...(this.filters.linkCategory ? { link_category: this.filters.linkCategory } : {}),
         page: this.recipientQuery.page,
         per_page: this.recipientQuery.perPage,
         sort_by: this.recipientQuery.sortBy,
@@ -618,7 +646,7 @@ export default Vue.extend({
     loadLinks() {
       this.loading.links = true;
       this.$api.getCampaignReportLinks(this.campaign.id, this.reportParams()).then((data) => {
-        this.links = data;
+        this.links = (data && data.categories) || [];
       }).finally(() => {
         this.loading.links = false;
       });
@@ -638,8 +666,14 @@ export default Vue.extend({
       this.refreshReport();
     },
 
-    applyLinkFilter(row) {
-      this.filters.linkID = row.linkId;
+    applyLinkFilter(row, category) {
+      if (row.linkId > 0) {
+        this.filters.linkID = row.linkId;
+        this.filters.linkCategory = '';
+      } else {
+        this.filters.linkID = 0;
+        this.filters.linkCategory = category || row.category || '';
+      }
       this.recipientQuery.page = 1;
       if (this.canShowRecipients) {
         this.loadRecipients();
@@ -648,10 +682,20 @@ export default Vue.extend({
 
     clearLinkFilter() {
       this.filters.linkID = 0;
+      this.filters.linkCategory = '';
       this.recipientQuery.page = 1;
       if (this.canShowRecipients) {
         this.loadRecipients();
       }
+    },
+
+    linkCategoryLabel(category) {
+      const keys = {
+        link: 'analytics.linkCategoryWebsite',
+        attachment: 'analytics.linkCategoryAttachment',
+        unsubscribe: 'analytics.linkCategoryUnsubscribe',
+      };
+      return this.$t(keys[category] || keys.link);
     },
 
     applyRecipientFilters() {
@@ -688,6 +732,27 @@ export default Vue.extend({
 <style scoped>
 .report-section {
   margin-top: 2rem;
+}
+
+.link-category + .link-category {
+  margin-top: 1.5rem;
+}
+
+.link-category-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.link-category-title {
+  font-weight: 600;
+}
+
+.link-category-meta {
+  color: #7a7a7a;
+  font-size: 0.85rem;
 }
 
 .report-cards .box {

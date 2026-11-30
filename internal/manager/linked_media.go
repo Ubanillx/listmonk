@@ -558,10 +558,16 @@ func emailHTMLAttr(node *nethtml.Node, key string) string {
 	return ""
 }
 
+const (
+	emailMediaPathPrefix  = "/email-media/"
+	officeViewerURLPrefix = "https://view.officeapps.live.com/op/view.aspx?src="
+	officeViewerHost      = "view.officeapps.live.com"
+)
+
 func linkedFileViewURL(filename, deliveryURL string) (string, bool) {
 	switch strings.ToLower(path.Ext(filename)) {
 	case ".doc", ".docx", ".docm", ".xls", ".xlsx", ".xlsm", ".ppt", ".pptx", ".pptm":
-		return "https://view.officeapps.live.com/op/view.aspx?src=" + url.QueryEscape(deliveryURL), true
+		return officeViewerURLPrefix + url.QueryEscape(deliveryURL), true
 	case ".pdf":
 		return deliveryURL, true
 	default:

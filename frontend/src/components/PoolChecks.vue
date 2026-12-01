@@ -2,18 +2,35 @@
   <section v-if="organizationOptions.length" class="pool-checks" aria-labelledby="pool-checks-title"
     data-cy="pool-checks">
     <header class="pool-checks__header">
-      <b-icon icon="clipboard-check-outline" size="is-small" />
-      <h2 id="pool-checks-title" class="pool-checks__title">{{ $t('pool.checksTitle') }}</h2>
-      <span class="pool-checks__summary" data-cy="pool-checks-summary">{{ summaryText }}</span>
+      <span class="pool-checks__icon" aria-hidden="true">
+        <b-icon icon="clipboard-check-outline" size="is-small" />
+      </span>
+      <div class="pool-checks__heading">
+        <h2 id="pool-checks-title" class="pool-checks__title">{{ $t('pool.checksTitle') }}</h2>
+        <p class="pool-checks__summary" data-cy="pool-checks-summary">{{ summaryText }}</p>
+      </div>
       <b-button type="is-text" class="pool-checks__action" aria-controls="pool-checks-body"
-        :aria-expanded="expanded ? 'true' : 'false'" data-cy="pool-checks-toggle" @click="expanded = !expanded">
+        :aria-expanded="expanded ? 'true' : 'false'" :icon-right="expanded ? 'chevron-up' : 'chevron-down'"
+        data-cy="pool-checks-toggle" @click="expanded = !expanded">
         {{ $t(expanded ? 'pool.checksCollapse' : 'pool.checksExpand') }}
       </b-button>
     </header>
 
     <div v-show="expanded" id="pool-checks-body" class="pool-checks__body" data-cy="pool-checks-body">
-      <fieldset class="pool-checks__organizations">
-        <legend class="pool-checks__label">{{ $t('pool.duplicateEmailsCompare') }}</legend>
+      <div class="pool-checks__organizations" role="group" aria-labelledby="pool-checks-organizations-label">
+        <div class="pool-checks__organizations-head">
+          <span id="pool-checks-organizations-label" class="pool-checks__label">
+            {{ $t('pool.duplicateEmailsCompare') }}
+          </span>
+          <div class="pool-checks__organization-actions">
+            <b-button type="is-text" class="pool-checks__link" data-cy="pool-checks-select-all" @click="selectAll">
+              {{ $t('pool.selectAll') }}
+            </b-button>
+            <b-button type="is-text" class="pool-checks__link" data-cy="pool-checks-clear" @click="clearSelection">
+              {{ $t('pool.clearAll') }}
+            </b-button>
+          </div>
+        </div>
         <div class="pool-checks__organization-list" data-cy="pool-checks-organizations">
           <b-checkbox v-for="option in organizationOptions" :key="option.value || 'unassigned'"
             v-model="selected" class="pool-checks__organization" :native-value="option.value"
@@ -21,43 +38,44 @@
             {{ option.label }}
           </b-checkbox>
         </div>
-        <div class="pool-checks__organization-actions">
-          <b-button type="is-text" class="pool-checks__link" data-cy="pool-checks-select-all" @click="selectAll">
-            {{ $t('pool.selectAll') }}
-          </b-button>
-          <b-button type="is-text" class="pool-checks__link" data-cy="pool-checks-clear" @click="clearSelection">
-            {{ $t('pool.clearAll') }}
-          </b-button>
-        </div>
-      </fieldset>
+      </div>
 
-      <p v-if="error" class="pool-checks__state pool-checks__error" data-cy="pool-checks-error">
-        {{ $t('pool.duplicateEmailsError') }}
+      <p v-if="error" class="pool-checks__state pool-checks__state--error" role="alert"
+        data-cy="pool-checks-error">
+        <b-icon icon="alert-circle-outline" type="is-danger" size="is-small" />
+        <span>{{ $t('pool.duplicateEmailsError') }}</span>
         <b-button type="is-text" class="pool-checks__link" @click="load">{{ $t('globals.buttons.retry') }}</b-button>
       </p>
-      <p v-else-if="!selected.length" class="pool-checks__state" data-cy="pool-checks-none-selected">
-        {{ $t('pool.duplicateEmailsNoneSelectedBody') }}
+      <p v-else-if="!selected.length" class="pool-checks__state" role="status"
+        data-cy="pool-checks-none-selected">
+        <b-icon icon="filter-variant" size="is-small" />
+        <span>{{ $t('pool.duplicateEmailsNoneSelectedBody') }}</span>
       </p>
-      <p v-else-if="loading" class="pool-checks__state">{{ $t('pool.duplicateEmailsLoading') }}</p>
-      <p v-else-if="!results.length" class="pool-checks__state" data-cy="pool-checks-empty">
-        {{ $t('pool.duplicateEmailsEmpty', { organizations: selected.length }) }}
+      <p v-else-if="loading" class="pool-checks__state" role="status">
+        <b-icon icon="progress-clock" size="is-small" />
+        <span>{{ $t('pool.duplicateEmailsLoading') }}</span>
+      </p>
+      <p v-else-if="!results.length" class="pool-checks__state" role="status" data-cy="pool-checks-empty">
+        <b-icon icon="check-circle-outline" type="is-success" size="is-small" />
+        <span>{{ $t('pool.duplicateEmailsEmpty', { organizations: selected.length }) }}</span>
       </p>
       <div v-else class="pool-checks__results">
         <h3 class="pool-checks__results-title">{{ $t('pool.duplicateEmailsResultsTitle') }}</h3>
         <b-table :data="results" :mobile-cards="true" class="pool-checks__table">
-          <b-table-column v-slot="props" field="email" :label="$t('pool.tableEmail')">
-            <span data-cy="pool-checks-email">{{ props.row.email }}</span>
+          <b-table-column v-slot="props" field="email" :label="$t('pool.tableEmail')" width="30%">
+            <span class="pool-checks__email" data-cy="pool-checks-email">{{ props.row.email }}</span>
           </b-table-column>
-          <b-table-column v-slot="props" field="contacts" :label="$t('pool.duplicateEmailCount')">
-            {{ props.row.contacts }}
+          <b-table-column v-slot="props" field="contacts" :label="$t('pool.duplicateEmailCount')" width="96"
+            header-class="has-text-right" cell-class="has-text-right">
+            <span class="pool-checks__count">{{ formatCount(props.row.contacts) }}</span>
           </b-table-column>
           <b-table-column v-slot="props" field="departments" :label="$t('pool.tableDepartment')">
             {{ departmentLabel(props.row.departments) }}
           </b-table-column>
-          <b-table-column v-slot="props" width="180" :label="$t('pool.tableActions')"
+          <b-table-column v-slot="props" width="160" :label="$t('pool.tableActions')"
             header-class="has-text-right">
             <div class="pool-checks__actions">
-              <b-button v-if="canResolve" type="is-text" class="pool-checks__link"
+              <b-button v-if="canResolve" type="is-text" class="pool-checks__link pool-checks__link--strong"
                 data-cy="pool-checks-resolve" @click="openResolve(props.row)">
                 {{ $t('pool.resolveAction') }}
               </b-button>
@@ -77,68 +95,92 @@
       </div>
     </div>
 
-    <b-modal scroll="keep" :active.sync="resolveVisible" :width="1080" has-modal-card
+    <b-modal scroll="keep" :active.sync="resolveVisible" :width="760" has-modal-card
       custom-content-class="pool-resolve-container" :can-cancel="!resolveSubmitting" @close="resetResolve">
       <div class="modal-card pool-resolve">
         <header class="modal-card-head">
-          <h4 class="modal-card-title">{{ $t('pool.resolveTitle') }}</h4>
+          <div class="pool-resolve__heading">
+            <h4 class="modal-card-title">{{ $t('pool.resolveTitle') }}</h4>
+            <p class="pool-resolve__subtitle">{{ resolveEmail }}</p>
+          </div>
         </header>
         <section class="modal-card-body">
-          <p class="pool-resolve__email">{{ resolveEmail }}</p>
-          <p class="help pool-resolve__help">{{ $t('pool.resolveHelp') }}</p>
+          <p class="pool-resolve__help">{{ $t('pool.resolveHelp') }}</p>
           <p v-if="resolveError" class="pool-resolve__error" role="alert" data-cy="pool-resolve-error">
-            {{ resolveError }}
+            <b-icon icon="alert-circle-outline" size="is-small" />
+            <span>{{ resolveError }}</span>
           </p>
-          <p v-if="resolveLoading" class="help">{{ $t('pool.duplicateEmailsLoading') }}</p>
+          <p v-if="resolveLoading" class="pool-resolve__state" role="status">
+            <b-icon icon="progress-clock" size="is-small" />
+            <span>{{ $t('pool.duplicateEmailsLoading') }}</span>
+          </p>
           <template v-else-if="resolveContacts.length">
-            <b-table :data="resolveContacts" :mobile-cards="true" class="pool-resolve__table">
-              <b-table-column v-slot="props" :label="$t('pool.resolveKeep')" width="64">
-                <b-radio v-model="keepContactID" :native-value="props.row.id"
-                  :data-cy="`pool-resolve-keep-${props.row.id}`" />
-              </b-table-column>
-              <b-table-column v-slot="props" field="customer_code" :label="$t('pool.tableCustomerCode')" width="100">
-                {{ props.row.customerCode || '-' }}
-              </b-table-column>
-              <b-table-column v-slot="props" field="name" :label="$t('pool.tableName')" width="130">
-                {{ props.row.name || '-' }}
-              </b-table-column>
-              <b-table-column v-slot="props" field="email" :label="$t('pool.tableEmail')" width="190">
-                {{ props.row.email || '-' }}
-              </b-table-column>
-              <b-table-column v-slot="props" field="allocation_department" :label="$t('pool.tableDepartment')" width="120">
-                {{ props.row.allocationDepartment || '-' }}
-              </b-table-column>
-              <b-table-column v-slot="props" field="status" :label="$t('pool.tableStatus')" width="110">
-                <span class="pool-resolve__status">{{ statusLabel(props.row.status) }}</span>
-              </b-table-column>
-              <b-table-column v-slot="props" field="belongings" :label="$t('pool.resolveBelongings')">
-                <div v-if="(props.row.pools || []).length" class="pool-resolve__belonging">
-                  {{ $t('pool.resolvePools') }}：{{ props.row.pools.join('、') }}
-                </div>
-                <div v-if="(props.row.allocations || []).length" class="pool-resolve__belonging">
-                  {{ $t('pool.resolveAllocations') }}：{{ props.row.allocations.join('、') }}
-                </div>
-                <span v-if="!(props.row.pools || []).length && !(props.row.allocations || []).length">-</span>
-              </b-table-column>
-              <b-table-column v-slot="props" field="signals" :label="$t('pool.resolveSignals')" width="140">
-                <b-tag v-for="reason in props.row.blockedReasons" :key="reason" type="is-warning" class="is-light">
-                  {{ blockedReasonLabel(reason) }}
-                </b-tag>
-                <b-tag v-if="(props.row.exclusions || []).length" type="is-warning" class="is-light">
-                  {{ $t('pool.resolveExcluded', { count: props.row.exclusions.length }) }}
-                </b-tag>
-                <span v-if="!(props.row.blockedReasons || []).length && !(props.row.exclusions || []).length">-</span>
-              </b-table-column>
-            </b-table>
+            <fieldset class="pool-resolve__group">
+              <legend class="pool-resolve__group-label">
+                {{ $t('pool.resolveChooseKeep') }}
+                <span class="pool-resolve__separator" aria-hidden="true">·</span>
+                <span class="pool-resolve__count">
+                  {{ $t('pool.resolveChooseCount', { count: formatCount(resolveContacts.length) }) }}
+                </span>
+              </legend>
+              <div class="pool-resolve__options">
+                <label v-for="contact in resolveContacts" :key="contact.id" class="pool-resolve__option"
+                  :class="{ 'is-kept': keepContactID === contact.id }">
+                  <input v-model="keepContactID" class="pool-resolve__radio-native" type="radio"
+                    name="pool-resolve-keep" :value="contact.id"
+                    :data-cy="`pool-resolve-keep-${contact.id}`" />
+                  <span class="pool-resolve__radio" aria-hidden="true" />
+                  <span class="pool-resolve__content">
+                    <span class="pool-resolve__top">
+                      <strong class="pool-resolve__name">
+                        {{ contact.name || $t('pool.contactFallback') }}
+                      </strong>
+                      <span v-if="contact.customerCode" class="pool-resolve__code">{{ contact.customerCode }}</span>
+                      <b-tag :type="statusTagType(contact.status)" class="is-light pool-resolve__status">
+                        {{ statusLabel(contact.status) }}
+                      </b-tag>
+                    </span>
+                    <span class="pool-resolve__email">{{ contact.email || '-' }}</span>
+                    <span class="pool-resolve__meta">
+                      <span class="pool-resolve__meta-item">
+                        <span class="pool-resolve__meta-label">{{ $t('pool.tableDepartment') }}</span>
+                        <span>{{ contact.allocationDepartment || '-' }}</span>
+                      </span>
+                      <span v-if="(contact.pools || []).length" class="pool-resolve__meta-item">
+                        <span class="pool-resolve__meta-label">{{ $t('pool.resolvePools') }}</span>
+                        <span>{{ contact.pools.join('、') }}</span>
+                      </span>
+                      <span v-if="(contact.allocations || []).length" class="pool-resolve__meta-item">
+                        <span class="pool-resolve__meta-label">{{ $t('pool.resolveAllocations') }}</span>
+                        <span>{{ contact.allocations.join('、') }}</span>
+                      </span>
+                    </span>
+                    <span v-if="(contact.blockedReasons || []).length || (contact.exclusions || []).length"
+                      class="pool-resolve__signals">
+                      <b-tag v-for="reason in contact.blockedReasons" :key="reason"
+                        type="is-warning" class="is-light">
+                        {{ blockedReasonLabel(reason) }}
+                      </b-tag>
+                      <b-tag v-if="(contact.exclusions || []).length" type="is-warning" class="is-light">
+                        {{ $t('pool.resolveExcluded', { count: contact.exclusions.length }) }}
+                      </b-tag>
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
             <p v-if="blockedRemoveContacts.length" class="pool-resolve__blocked" role="alert">
-              {{ $t('pool.resolveBlockedRemoves', { targets: blockedRemoveLabels }) }}
+              <b-icon icon="alert-outline" size="is-small" />
+              <span>{{ $t('pool.resolveBlockedRemoves', { targets: blockedRemoveLabels }) }}</span>
             </p>
             <p v-if="removeContacts.length > 100" class="pool-resolve__blocked" role="alert">
-              {{ $t('pool.resolveTooMany', { count: removeContacts.length }) }}
+              <b-icon icon="alert-outline" size="is-small" />
+              <span>{{ $t('pool.resolveTooMany', { count: removeContacts.length }) }}</span>
             </p>
             <div v-if="resolveConfirm" ref="resolveConfirmBlock" class="pool-resolve__confirm"
-              role="alertdialog" :aria-label="$t('pool.resolveConfirmTitle')">
-              <h5>{{ $t('pool.resolveConfirmTitle') }}</h5>
+              :class="{ 'is-danger': resolveConfirm === 'delete' }" role="alertdialog"
+              :aria-label="resolveConfirmTitle">
+              <h5>{{ resolveConfirmTitle }}</h5>
               <p>{{ $t(resolveConfirm === 'merge' ? 'pool.resolveMergeHelp' : 'pool.resolveDeleteHelp') }}</p>
               <dl>
                 <div>
@@ -156,29 +198,29 @@
               </dl>
             </div>
           </template>
-          <p v-else class="help">{{ $t('pool.resolveEmpty') }}</p>
+          <p v-else class="pool-resolve__state">{{ $t('pool.resolveEmpty') }}</p>
         </section>
         <footer class="modal-card-foot pool-resolve__footer">
           <template v-if="resolveConfirm">
             <b-button ref="resolveCancel" :disabled="resolveSubmitting" @click="resolveConfirm = ''">
-              {{ $t('globals.buttons.cancel') }}
+              {{ $t('pool.resolveBack') }}
             </b-button>
-            <b-button :type="resolveConfirm === 'merge' ? 'is-warning' : 'is-danger'"
+            <b-button :type="resolveConfirm === 'delete' ? 'is-danger' : 'is-primary'"
               :loading="resolveSubmitting" data-cy="pool-resolve-confirm" @click="submitResolve">
-              {{ $t('pool.resolveSubmit') }}
+              {{ $t(resolveConfirm === 'delete' ? 'pool.resolveDeleteSubmit' : 'pool.resolveMergeSubmit') }}
             </b-button>
           </template>
           <template v-else>
             <b-button :disabled="resolveSubmitting" @click="resolveVisible = false">
               {{ $t('globals.buttons.cancel') }}
             </b-button>
-            <b-button v-if="resolveContacts.length >= 2" type="is-warning" :disabled="!canResolveGroup"
+            <b-button v-if="resolveContacts.length >= 2" type="is-danger" outlined
+              :disabled="!canResolveGroup" data-cy="pool-resolve-delete" @click="prepareResolve('delete')">
+              {{ $t('pool.resolveDelete') }}
+            </b-button>
+            <b-button v-if="resolveContacts.length >= 2" type="is-primary" :disabled="!canResolveGroup"
               data-cy="pool-resolve-merge" @click="prepareResolve('merge')">
               {{ $t('pool.resolveMerge') }}
-            </b-button>
-            <b-button v-if="resolveContacts.length >= 2" type="is-danger" :disabled="!canResolveGroup"
-              data-cy="pool-resolve-delete" @click="prepareResolve('delete')">
-              {{ $t('pool.resolveDelete') }}
             </b-button>
           </template>
         </footer>
@@ -216,7 +258,7 @@ export default Vue.extend({
       total: 0,
       duplicateContacts: 0,
       page: 1,
-      perPage: 10,
+      perPage: 5,
       loading: false,
       error: false,
       serial: 0,
@@ -254,9 +296,9 @@ export default Vue.extend({
       if (this.error) return this.$t('pool.duplicateEmailsErrorShort');
       if (this.loading) return this.$t('pool.duplicateEmailsCheckingShort');
       return this.$t('pool.duplicateEmailsSummary', {
-        organizations: this.selected.length,
-        groups: this.total,
-        contacts: this.duplicateContacts,
+        organizations: this.formatCount(this.selected.length),
+        groups: this.formatCount(this.total),
+        contacts: this.formatCount(this.duplicateContacts),
       });
     },
 
@@ -283,6 +325,11 @@ export default Vue.extend({
 
     resolveSubmitting() {
       return this.resolveLoading && !!this.resolveConfirm;
+    },
+
+    resolveConfirmTitle() {
+      return this.$t(this.resolveConfirm === 'delete'
+        ? 'pool.resolveDeleteConfirmTitle' : 'pool.resolveMergeConfirmTitle');
     },
   },
 
@@ -447,6 +494,14 @@ export default Vue.extend({
       }[status] || 'pool.activeContacts');
     },
 
+    statusTagType(status) {
+      return {
+        active: 'is-success',
+        archived: '',
+        blocklisted: 'is-danger',
+      }[status] || 'is-success';
+    },
+
     resolveErrorMessage(err) {
       const status = err && err.response && err.response.status;
       if (status === 409) return this.$t('pool.resolveBlockedError');
@@ -509,6 +564,10 @@ export default Vue.extend({
       this.perPage = size;
       this.page = 1;
       this.load();
+    },
+
+    formatCount(value) {
+      return new Intl.NumberFormat(this.$i18n.locale).format(Number(value) || 0);
     },
 
     departmentLabel(departments) {

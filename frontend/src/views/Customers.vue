@@ -170,7 +170,7 @@
             <span>{{ props.row.email || '-' }}</span>
             <b-tooltip v-if="duplicateEmailCount(props.row) > 0"
               :label="$t('pool.duplicateEmailTagHelp', { count: duplicateEmailCount(props.row) })">
-              <b-tag type="is-warning" class="pool-duplicate-tag" data-cy="pool-duplicate-tag">
+              <b-tag type="is-warning" class="is-light pool-duplicate-tag" data-cy="pool-duplicate-tag">
                 {{ $t('pool.duplicateEmailTag', { count: duplicateEmailCount(props.row) }) }}
               </b-tag>
             </b-tooltip>

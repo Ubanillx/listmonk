@@ -2488,10 +2488,20 @@ not clear contact-level blocking.</p>
 </code></pre></div>
 <p>The response is wrapped in <code>data</code> and contains only safe aggregate counts:
 <code>target</code>, <code>pool_id</code>, <code>total</code>, <code>valid</code>, <code>created</code>, <code>existing</code>, <code>conflicts</code>,
-<code>invalid</code>, <code>duplicates</code>, and row-level issues containing row number, customer
-code, allocation department and a reason. <code>allocation_department_not_found</code>
-means the value does not match an active organization name. Uploaded email
-values are never returned.</p>
+<code>invalid</code>, <code>duplicates</code>, <code>email_duplicates</code>, and row-level issues containing row
+number, customer code, allocation department and a reason. <code>email_duplicates</code>
+counts imported rows whose address already exists on another contact (including
+an earlier row in the same file); those rows are still processed and counted as
+created or reused. Their issues use reason <code>email_duplicate</code> and list
+<code>existing_departments</code> (names only). Blocklist mode never emits this hint. The
+hint is only generated for personal-space global administrators; organization
+workspaces do not receive cross-organization e-mail hints. The Import screen
+previews the first five rows against <code>/api/pools/checks/email-matches</code> and shows
+a non-blocking hint and row tag before upload; organization workspaces receive
+no preview matches and no result hint. The full-file hint remains the
+synchronous result above. <code>allocation_department_not_found</code> means the value
+does not match an active organization name. Uploaded email values are never
+returned.</p>
 
 
 

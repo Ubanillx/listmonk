@@ -235,6 +235,7 @@ var auditRoutes = map[string]auditRouteSpec{
 	"DELETE /api/customer-lists/:id/pool-contacts/:contact_id/email": {"pool_contact.email_cleared", "pool_contact", "contact_id"},
 	"DELETE /api/customer-lists/:id/pool-contacts/:contact_id":       {"pool_contact.deleted", "pool_contact", "contact_id"},
 	"PUT /api/pools/contacts/blocklist":                              {"pool_contact.blocklist_changed", "pool_contact", ""},
+	"POST /api/pools/checks/duplicate-emails/resolve":                {"pool_contact.duplicates_resolved", "pool_contact", ""},
 	"POST /api/pools/:id/contacts":                                   {"pool_contact.created", "pool", "id"},
 	"DELETE /api/pools/:id/contacts/:contact_id/email":               {"pool_contact.email_cleared", "pool_contact", "contact_id"},
 	"DELETE /api/pools/:id/contacts/:contact_id":                     {"pool_contact.deleted", "pool_contact", "contact_id"},

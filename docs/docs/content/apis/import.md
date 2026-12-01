@@ -189,7 +189,17 @@ curl -u "api_user:token" -X POST 'http://localhost:9000/api/import/customers' \
 
 The response is wrapped in `data` and contains only safe aggregate counts:
 `target`, `pool_id`, `total`, `valid`, `created`, `existing`, `conflicts`,
-`invalid`, `duplicates`, and row-level issues containing row number, customer
-code, allocation department and a reason. `allocation_department_not_found`
-means the value does not match an active organization name. Uploaded email
-values are never returned.
+`invalid`, `duplicates`, `email_duplicates`, and row-level issues containing row
+number, customer code, allocation department and a reason. `email_duplicates`
+counts imported rows whose address already exists on another contact (including
+an earlier row in the same file); those rows are still processed and counted as
+created or reused. Their issues use reason `email_duplicate` and list
+`existing_departments` (names only). Blocklist mode never emits this hint. The
+hint is only generated for personal-space global administrators; organization
+workspaces do not receive cross-organization e-mail hints. The Import screen
+previews the first five rows against `/api/pools/checks/email-matches` and shows
+a non-blocking hint and row tag before upload; organization workspaces receive
+no preview matches and no result hint. The full-file hint remains the
+synchronous result above. `allocation_department_not_found` means the value
+does not match an active organization name. Uploaded email values are never
+returned.

@@ -32,6 +32,7 @@ type PoolContact struct {
 	ExceptionAllocationID     *int64                 `db:"exception_allocation_id" json:"exception_allocation_id,omitempty"`
 	ExceptionOrganizationName string                 `db:"exception_organization_name" json:"exception_organization_name,omitempty"`
 	Exclusions                []PoolExclusionSummary `db:"-" json:"exclusions,omitempty"`
+	DuplicateEmailCount       int                    `db:"duplicate_email_count" json:"duplicate_email_count,omitempty"`
 }
 
 // PoolExclusionSummary is safe audit metadata for a highest administrator.
@@ -61,6 +62,7 @@ type SafePoolContact struct {
 	Excluded             bool      `json:"excluded,omitempty"`
 	Unsubscribed         bool      `json:"unsubscribed"`
 	ExclusionReason      string    `json:"exclusion_reason,omitempty"`
+	DuplicateEmailCount  int       `json:"duplicate_email_count,omitempty"`
 }
 
 // PoolContactFilterOption is one visible pool/department pair used to build
@@ -69,6 +71,49 @@ type PoolContactFilterOption struct {
 	PoolID               int64  `db:"pool_id" json:"pool_id"`
 	PoolName             string `db:"pool_name" json:"pool_name"`
 	AllocationDepartment string `db:"allocation_department" json:"allocation_department"`
+}
+
+// PoolDuplicateEmailGroup is one e-mail address stored as two or more pool
+// contacts inside the selected organization scope. Departments are distinct
+// allocation_department values; an empty entry means unassigned.
+type PoolDuplicateEmailGroup struct {
+	Email       string   `db:"email" json:"email"`
+	Masked      bool     `db:"-" json:"masked"`
+	Contacts    int      `db:"contacts" json:"contacts"`
+	Departments []string `db:"departments" json:"departments"`
+	ContactIDs  []int64  `db:"contact_ids" json:"contact_ids"`
+}
+
+// PoolDuplicateGroupContact is one contact of a duplicate e-mail group. It is
+// only returned to personal-space master-data administrators; current
+// campaign, tracking, reply and unsubscribe history blocks automatic
+// resolution so historical snapshots and links stay valid.
+type PoolDuplicateGroupContact struct {
+	ID                   int64                         `json:"id"`
+	Email                string                        `json:"email"`
+	Masked               bool                          `json:"masked"`
+	CustomerCode         string                        `json:"customer_code"`
+	Name                 string                        `json:"name"`
+	AllocationDepartment string                        `json:"allocation_department"`
+	Status               string                        `json:"status"`
+	Pools                []string                      `json:"pools"`
+	Allocations          []string                      `json:"allocations"`
+	Exclusions           []PoolDuplicateGroupExclusion `json:"exclusions,omitempty"`
+	BlockedReasons       []string                      `json:"blocked_reasons,omitempty"`
+}
+
+type PoolDuplicateGroupExclusion struct {
+	OrganizationName string `json:"organization_name"`
+	Reason           string `json:"reason"`
+	Source           string `json:"source"`
+}
+
+// PoolEmailMatch is one preview match for an uploaded e-mail address. It does
+// not contain any contact identity beyond the address the caller supplied.
+type PoolEmailMatch struct {
+	Email       string   `json:"email"`
+	Count       int      `json:"count"`
+	Departments []string `json:"departments"`
 }
 
 type OrgPoolAllocation struct {
@@ -115,27 +160,34 @@ type PoolContactImportRow struct {
 // PoolContactImportIssue contains safe, row-level validation information. It
 // deliberately excludes the uploaded email address; the department value is a
 // non-sensitive diagnostic that helps the operator correct the source row.
+// ExistingDepartments accompanies email_duplicate and lists where the same
+// address was already stored.
 type PoolContactImportIssue struct {
-	Row                  int    `json:"row"`
-	CustomerCode         string `json:"customer_code,omitempty"`
-	AllocationDepartment string `json:"allocation_department,omitempty"`
-	Reason               string `json:"reason"`
+	Row                  int      `json:"row"`
+	CustomerCode         string   `json:"customer_code,omitempty"`
+	AllocationDepartment string   `json:"allocation_department,omitempty"`
+	Reason               string   `json:"reason"`
+	ExistingDepartments  []string `json:"existing_departments,omitempty"`
 }
 
 // PoolContactImportResult is returned synchronously by the unified import
 // endpoint when its target list is a first-level public pool.
 type PoolContactImportResult struct {
-	Target      string                   `json:"target"`
-	PoolID      int                      `json:"pool_id"`
-	Total       int                      `json:"total"`
-	Valid       int                      `json:"valid"`
-	Created     int                      `json:"created"`
-	Existing    int                      `json:"existing"`
-	Conflicts   int                      `json:"conflicts"`
-	Invalid     int                      `json:"invalid"`
-	Duplicates  int                      `json:"duplicates"`
-	Blocklisted int                      `json:"blocklisted"`
-	Issues      []PoolContactImportIssue `json:"issues,omitempty"`
+	Target     string `json:"target"`
+	PoolID     int    `json:"pool_id"`
+	Total      int    `json:"total"`
+	Valid      int    `json:"valid"`
+	Created    int    `json:"created"`
+	Existing   int    `json:"existing"`
+	Conflicts  int    `json:"conflicts"`
+	Invalid    int    `json:"invalid"`
+	Duplicates int    `json:"duplicates"`
+	// EmailDuplicates counts imported rows whose address already exists on
+	// another contact. They are still created or reused; the count is
+	// informational.
+	EmailDuplicates int                      `json:"email_duplicates"`
+	Blocklisted     int                      `json:"blocklisted"`
+	Issues          []PoolContactImportIssue `json:"issues,omitempty"`
 }
 
 // PoolImportResult deliberately contains no email values. This keeps the
@@ -205,5 +257,6 @@ func (p PoolContact) Safe() SafePoolContact {
 		Excluded:             p.Excluded,
 		Unsubscribed:         p.Unsubscribed,
 		ExclusionReason:      p.ExclusionReason,
+		DuplicateEmailCount:  p.DuplicateEmailCount,
 	}
 }

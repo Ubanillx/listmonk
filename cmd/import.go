@@ -133,7 +133,9 @@ func (a *App) ImportCustomers(c echo.Context) error {
 		if _, err := a.core.RequireManageResource(access, resourceLists, targets.PoolIDs[0]); err != nil {
 			return err
 		}
-		return a.importPoolCustomers(c, targets.PoolIDs[0], opt)
+		user := auth.GetUser(c)
+		includeEmailHints := access.OrganizationID <= 0 && (user.IsPlatformAdmin() || canManagePoolMaster(user))
+		return a.importPoolCustomers(c, targets.PoolIDs[0], opt, includeEmailHints)
 	}
 	if err := requireLegacyPermission(auth.GetUser(c), auth.PermCustomersImport); err != nil {
 		return err
@@ -362,7 +364,7 @@ func (a *App) recordStaleImportAudit(session *importAuditSession, status subimpo
 // import endpoint. It is intentionally synchronous: one uploaded workbook is
 // parsed and committed as one transaction, and the response contains only
 // aggregate counts plus safe row numbers/codes.
-func (a *App) importPoolCustomers(c echo.Context, poolID int, opt subimporter.SessionOpt) error {
+func (a *App) importPoolCustomers(c echo.Context, poolID int, opt subimporter.SessionOpt, includeEmailHints bool) error {
 	a.poolImportMu.Lock()
 	defer a.poolImportMu.Unlock()
 
@@ -385,22 +387,23 @@ func (a *App) importPoolCustomers(c echo.Context, poolID int, opt subimporter.Se
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
-	result, err := a.core.ImportPoolContacts(poolID, auth.GetUser(c).ID, rows, opt.Mode == subimporter.ModeBlocklist)
+	result, err := a.core.ImportPoolContactsScoped(poolID, auth.GetUser(c).ID, rows, opt.Mode == subimporter.ModeBlocklist, includeEmailHints)
 	if err != nil {
 		return err
 	}
 	setAuditObjectID(c, strconv.Itoa(poolID))
 	setAuditMetadata(c, map[string]any{
-		"mode":        opt.Mode,
-		"target":      result.Target,
-		"total":       result.Total,
-		"valid":       result.Valid,
-		"created":     result.Created,
-		"existing":    result.Existing,
-		"conflicts":   result.Conflicts,
-		"invalid":     result.Invalid,
-		"duplicates":  result.Duplicates,
-		"blocklisted": result.Blocklisted,
+		"mode":             opt.Mode,
+		"target":           result.Target,
+		"total":            result.Total,
+		"valid":            result.Valid,
+		"created":          result.Created,
+		"existing":         result.Existing,
+		"conflicts":        result.Conflicts,
+		"invalid":          result.Invalid,
+		"duplicates":       result.Duplicates,
+		"email_duplicates": result.EmailDuplicates,
+		"blocklisted":      result.Blocklisted,
 	})
 	return c.JSON(http.StatusOK, okResp{result})
 }

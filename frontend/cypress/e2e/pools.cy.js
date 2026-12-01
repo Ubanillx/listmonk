@@ -123,6 +123,7 @@ describe('Public pools', function poolSuite() { // eslint-disable-line prefer-ar
     loginAs(Cypress.env('POOL_QA_SUPER_USER') || 'root', undefined, superPassword);
     cy.visit(`/admin/customers/import?customer_list_id=${poolID}`);
     cy.get('[data-cy=import-tab-pool]').should('have.attr', 'aria-selected', 'true');
+    cy.get('[data-cy=import-pool-bindings] summary').click();
     cy.get('[data-cy=import-pool-manager]').should('be.visible');
     cy.get('[data-cy=pool-organization-option][data-organization-id="1"]').click();
     cy.get('[data-cy=org-pool-allocation-summary]').contains('wsqa-org-pool-allocation');

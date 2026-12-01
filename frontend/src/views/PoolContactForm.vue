@@ -20,7 +20,12 @@
         </b-field>
 
         <b-field :label="$t('pool.tableEmail')" required>
-          <b-input v-model.trim="form.email" type="email" required :disabled="isEditing && nameOnly" data-cy="pool-form-email" />
+          <b-input v-model.trim="form.email" type="email" required :disabled="isEditing && nameOnly"
+            data-cy="pool-form-email" @input="scheduleEmailMatch" />
+          <div v-if="emailMatch" class="pool-contact-form__email-match" role="status" data-cy="pool-email-match-hint">
+            <b-icon icon="alert-outline" size="is-small" />
+            <span>{{ $t('pool.emailMatchHint', { departments: emailMatchDepartments, count: emailMatch.count }) }}</span>
+          </div>
         </b-field>
 
         <b-field :label="$t('pool.tableReplyTo')" :message="$t('import.mapReplyToFieldHelp')">
@@ -69,6 +74,9 @@ export default Vue.extend({
       loading: false,
       organizations: [],
       selectedPoolID: this.poolLists.length ? this.poolLists[0].id : 0,
+      emailMatch: null,
+      emailMatchSerial: 0,
+      emailMatchTimer: null,
       form: {
         customer_code: '',
         name: '',
@@ -83,6 +91,14 @@ export default Vue.extend({
     targetPoolID() {
       return this.poolListID || Number(this.selectedPoolID);
     },
+
+    emailMatchDepartments() {
+      if (!this.emailMatch) return '';
+      const labels = (this.emailMatch.departments || []).map(
+        (department) => department || this.$t('pool.unassignedDepartment'),
+      );
+      return labels.join('、') || '-';
+    },
   },
 
   mounted() {
@@ -92,6 +108,10 @@ export default Vue.extend({
         this.organizations = rows || [];
       }).catch(() => this.$utils.toast(this.$t('pool.organizationLoadFailed'), 'is-danger'));
     }
+  },
+
+  beforeDestroy() {
+    clearTimeout(this.emailMatchTimer);
   },
 
   watch: {
@@ -107,6 +127,7 @@ export default Vue.extend({
             allocation_department: '',
           };
           this.selectedPoolID = this.poolLists.length ? this.poolLists[0].id : this.poolListID;
+          this.scheduleEmailMatch();
           return;
         }
         this.form = {
@@ -117,6 +138,7 @@ export default Vue.extend({
           allocation_department: contact.allocationDepartment || contact.allocation_department || '',
         };
         this.selectedPoolID = Number(contact.poolId || contact.pool_id || this.selectedPoolID || 0);
+        this.scheduleEmailMatch();
       },
     },
     poolLists(lists) {
@@ -127,6 +149,29 @@ export default Vue.extend({
   },
 
   methods: {
+    // Discloses only departments and a count; the save path never blocks on it.
+    scheduleEmailMatch() {
+      clearTimeout(this.emailMatchTimer);
+      this.emailMatchSerial += 1;
+      const serial = this.emailMatchSerial;
+      this.emailMatch = null;
+      const email = (this.form.email || '').trim();
+      if (this.nameOnly || !email || !email.includes('@') || email.includes('*')) {
+        return;
+      }
+      this.emailMatchTimer = setTimeout(() => {
+        this.$api.getPoolContactEmailMatches({
+          email,
+          exclude_contact_id: this.isEditing && this.contact ? this.contact.id : undefined,
+        }).then((result) => {
+          if (serial !== this.emailMatchSerial) return;
+          if (result && Number(result.count) > 0) {
+            this.emailMatch = result;
+          }
+        }).catch(() => {});
+      }, 400);
+    },
+
     // Rejects only what the server is guaranteed to reject as well: non-ASCII,
     // quotes and anything but one "@". Full validation and normalization stay
     // server-side; its 400 is shown with the localized message below.
@@ -174,3 +219,25 @@ export default Vue.extend({
   },
 });
 </script>
+
+<style lang="scss" scoped>
+.pool-contact-form__email-match {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--lm-space-2);
+  margin-top: var(--lm-space-2);
+  padding: var(--lm-space-2) var(--lm-space-3);
+  border-left: 3px solid var(--lm-color-warning);
+  border-radius: var(--lm-radius-sm);
+  background: color-mix(in srgb, var(--lm-color-warning) 7%, var(--lm-color-surface));
+  color: var(--lm-color-text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.pool-contact-form__email-match .icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--lm-color-warning);
+}
+</style>

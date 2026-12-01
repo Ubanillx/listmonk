@@ -89,6 +89,9 @@ func (c *Core) organizationReplyMailboxIDTx(tx *sqlx.Tx, organizationID int64) (
 // refreshAllOrgPoolCampaignRecipients: it refreshes the platform-level snapshot
 // of one first-level pool audience.
 func (c *Core) refreshAllOrgPoolCampaignRecipientsTx(tx *sqlx.Tx, campaignID, poolID int) error {
+	if err := lockPoolRecipientResolution(tx); err != nil {
+		return err
+	}
 	var ids []int64
 	if err := tx.Select(&ids, poolRecipientAllOrgSelectSQL, poolID, campaignID); err != nil {
 		return err
@@ -107,6 +110,9 @@ func (c *Core) refreshAllOrgPoolCampaignRecipientsTx(tx *sqlx.Tx, campaignID, po
 // refreshPoolCampaignRecipients: it makes the campaign snapshot of one pool
 // audience equal the deliverable members of that audience.
 func (c *Core) refreshPoolCampaignRecipientsTx(tx *sqlx.Tx, campaignID int, aud poolAudience) error {
+	if err := lockPoolRecipientResolution(tx); err != nil {
+		return err
+	}
 	recipients, err := c.resolvePoolRecipientsTx(tx, aud.poolID, aud.organizationID, aud.allocationID)
 	if err != nil {
 		return err
@@ -131,6 +137,9 @@ func (c *Core) refreshPoolCampaignRecipientsTx(tx *sqlx.Tx, campaignID int, aud 
 // relation row and its snapshot therefore belong to the caller's transaction,
 // which is what lets a failed campaign update leave neither of them behind.
 func (c *Core) attachPoolToCampaignTx(tx *sqlx.Tx, campaignID, poolID int, allocationID *int64, organizationID int64, allOrganizations bool) error {
+	if err := lockPoolRecipientResolution(tx); err != nil {
+		return err
+	}
 	var err error
 	if err := c.ensurePoolTx(tx, poolID); err != nil {
 		return err

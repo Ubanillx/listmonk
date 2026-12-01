@@ -59,6 +59,12 @@
          with the same table shape, toolbar and pagination as ordinary
          customers. Buefy's b-table does not forward `data-cy` to the DOM, so
          the pool table is wrapped for tests. -->
+    <pool-checks v-if="isPoolRoute || isFirstLevelPool" :pool-id="poolCheckListID"
+      :pool-filter-options="poolFilterOptions" :revision="poolChecksRevision"
+      :initial-expanded="isPoolRoute && $route.query.pool_check_open === '1'"
+      :initial-organizations="poolCheckInitialOrganizations" :can-resolve="canResolvePoolDuplicates"
+      @inspect="inspectPoolEmail" @changed="refreshPoolContacts" />
+
     <div v-if="isPoolList" data-cy="pool-contacts-table">
       <paginated-table :data="pool.results" :loading="poolLoading" hoverable
         paginated backend-pagination pagination-position="both" @page-change="onPoolPageChange" @per-page-change="onPoolPerPageChange"
@@ -160,7 +166,15 @@
         </b-table-column>
 
         <b-table-column v-slot="props" field="email" :label="$t('pool.tableEmail')" header-class="cy-pool-email" sortable>
-          {{ props.row.email || '-' }}
+          <div class="pool-email-cell">
+            <span>{{ props.row.email || '-' }}</span>
+            <b-tooltip v-if="duplicateEmailCount(props.row) > 0"
+              :label="$t('pool.duplicateEmailTagHelp', { count: duplicateEmailCount(props.row) })">
+              <b-tag type="is-warning" class="pool-duplicate-tag" data-cy="pool-duplicate-tag">
+                {{ $t('pool.duplicateEmailTag', { count: duplicateEmailCount(props.row) }) }}
+              </b-tag>
+            </b-tooltip>
+          </div>
         </b-table-column>
         <b-table-column v-slot="props" field="reply_to" :label="$t('pool.tableReplyTo')" sortable>
           {{ poolRowValue(props.row, 'replyTo', 'reply_to') || '-' }}
@@ -401,7 +415,7 @@
       @close="poolEditingContact = null">
       <pool-contact-form :pool-list-id="queryParams.customerListID || 0" :pool-lists="isPoolRoute ? firstLevelPoolLists : []"
         :contact="poolEditingContact" :is-editing="!!poolEditingContact" :name-only="poolEditNameOnly"
-        @finished="loadPoolContacts" />
+        @finished="refreshPoolContacts" />
     </b-modal>
 
     <!-- Remove pool contacts from this organization, with a shared reason -->
@@ -459,16 +473,19 @@ import Vue from 'vue';
 import { mapState } from 'vuex';
 import { uris } from '../constants';
 import EmptyPlaceholder from '../components/EmptyPlaceholder.vue';
+import PoolChecks from '../components/PoolChecks.vue';
 import CustomerBulkList from './CustomerBulkList.vue';
 import CustomerForm from './CustomerForm.vue';
 import PoolContactForm from './PoolContactForm.vue';
 import CopyText from '../components/CopyText.vue';
+import comparePoolDepartmentLabels from '../utils/poolDepartmentOrder';
 
 export default Vue.extend({
   components: {
     CustomerForm,
     CustomerBulkList,
     PoolContactForm,
+    PoolChecks,
     CopyText,
     EmptyPlaceholder,
   },
@@ -497,6 +514,7 @@ export default Vue.extend({
       poolAllocations: [],
       poolAllocationsByPool: {},
       poolFilterOptions: [],
+      poolChecksRevision: 0,
 
       // Pool contact mutations.
       poolBulk: {
@@ -656,6 +674,51 @@ export default Vue.extend({
       });
     },
 
+    // Pool mutations change which contacts participate in the checks, so the
+    // read-only panel and its department choices are refreshed with the table.
+    refreshPoolContacts() {
+      this.poolChecksRevision += 1;
+      if (this.isPoolList) {
+        this.loadPoolFilters();
+      }
+      return this.loadPoolContacts();
+    },
+
+    inspectPoolEmail({ email, selected = [] } = {}) {
+      const search = String(email || '').trim();
+      if (!search) {
+        return;
+      }
+      if (this.isPoolRoute) {
+        // Keep the panel's comparison set across the route remount so the
+        // operator does not lose context while inspecting another group.
+        const query = {
+          ...this.$route.query,
+          search,
+          pool_check_open: '1',
+        };
+        delete query.allocation_department;
+        delete query.pool_status;
+        if (selected.length) {
+          query.pool_check_org = selected.slice();
+        } else {
+          delete query.pool_check_org;
+        }
+        this.$router.replace({ query });
+        return;
+      }
+      // A single pool filters locally; keep the panel expanded and selected.
+      if (search === this.pool.search && this.queryParams.poolStatus === 'all') {
+        return;
+      }
+      this.queryInput = search;
+      this.queryParams.search = search;
+      this.queryParams.poolStatus = 'all';
+      this.pool.search = search;
+      this.pool.page = 1;
+      this.loadPoolContacts({ search, page: 1 });
+    },
+
     onPoolPerPageChange(size) {
       this.loadPoolContacts({ perPage: size, page: 1 });
     },
@@ -765,7 +828,7 @@ export default Vue.extend({
       Promise.all(calls).then(() => {
         this.isPoolRemovalVisible = false;
         this.poolPendingContacts = [];
-        this.loadPoolContacts();
+        this.refreshPoolContacts();
         this.$utils.toast(this.$t('pool.toastContactsRemoved', { num: targets.length }));
       });
     },
@@ -780,7 +843,7 @@ export default Vue.extend({
         contact_id: c.id,
       }));
       Promise.all(calls).then(() => {
-        this.loadPoolContacts();
+        this.refreshPoolContacts();
         this.$utils.toast(this.$t('pool.toastContactsRestored', { num: targets.length }));
       });
     },
@@ -793,12 +856,17 @@ export default Vue.extend({
       const targets = (contacts || this.poolBulk.checked).filter((contact) => contact.status !== 'archived');
       if (!targets.length) return;
       const confirmKey = blocked ? 'pool.confirmBlocklist' : 'pool.confirmUnblocklist';
-      this.$utils.confirm(this.$t(confirmKey, { num: targets.length }), () => {
+      const message = targets.length === 1
+        ? this.$t(blocked ? 'pool.confirmBlocklistOne' : confirmKey, {
+          target: this.poolContactTargetLabel(targets[0]), num: targets.length,
+        })
+        : this.$t(confirmKey, { num: targets.length });
+      this.$utils.confirm(message, () => {
         this.$api.setPoolContactsBlocklist({
           contact_ids: targets.map((contact) => contact.id),
           blocked,
         }).then(() => {
-          this.loadPoolContacts();
+          this.refreshPoolContacts();
           this.$utils.toast(this.$t(blocked ? 'pool.toastBlocklisted' : 'pool.toastUnblocklisted', { num: targets.length }));
         });
       });
@@ -809,7 +877,7 @@ export default Vue.extend({
         const listID = this.isPoolRoute
           ? this.poolRowValue(contact, 'poolId', 'pool_id') : this.queryParams.customerListID;
         this.$api.clearPoolContactEmail(listID, contact.id).then(() => {
-          this.loadPoolContacts();
+          this.refreshPoolContacts();
           this.$utils.toast(this.$t('pool.toastInvalidArchived'));
         });
       });
@@ -823,7 +891,7 @@ export default Vue.extend({
       this.$utils.confirm(this.$t('pool.confirmArchiveInvalid'), () => {
         const calls = targets.map((c) => this.$api.clearPoolContactEmail(this.poolContactListID(c), c.id));
         Promise.all(calls).then(() => {
-          this.loadPoolContacts();
+          this.refreshPoolContacts();
           this.$utils.toast(this.$t('pool.toastInvalidArchived'));
         });
       });
@@ -839,12 +907,22 @@ export default Vue.extend({
       if (!this.canDeletePoolContacts || !targets.length) {
         return;
       }
-      this.$utils.confirm(this.$t('pool.confirmDelete', { num: targets.length }), () => {
+      const message = targets.length === 1
+        ? this.$t('pool.confirmDeleteOne', { target: this.poolContactTargetLabel(targets[0]) })
+        : this.$t('pool.confirmDelete', { num: targets.length });
+      this.$utils.confirm(message, () => {
         Promise.all(targets.map((contact) => this.$api.deletePoolContact(this.poolContactListID(contact), contact.id))).then(() => {
-          this.loadPoolContacts();
+          this.refreshPoolContacts();
           this.$utils.toast(this.$t('pool.toastContactsDeleted', { num: targets.length }));
         });
       });
+    },
+
+    poolContactTargetLabel(contact) {
+      if (!contact) return this.$t('pool.contactFallback');
+      const code = this.poolRowValue(contact, 'customerCode', 'customer_code');
+      const label = [code, contact.name, contact.email].filter(Boolean).join(' · ');
+      return label || this.$t('pool.contactFallback');
     },
 
     showPoolAssignForm(contact) {
@@ -877,7 +955,7 @@ export default Vue.extend({
       Promise.all(calls).then(() => {
         this.isPoolAssignVisible = false;
         this.poolPendingContacts = [];
-        this.loadPoolContacts();
+        this.refreshPoolContacts();
         this.$utils.toast(this.$t('pool.toastContactsAssigned', { num: targets.length }));
       });
     },
@@ -946,6 +1024,10 @@ export default Vue.extend({
       return row[snakeKey];
     },
 
+    duplicateEmailCount(row) {
+      return Number(this.poolRowValue(row, 'duplicateEmailCount', 'duplicate_email_count')) || 0;
+    },
+
     // Resolves the filtered list and then loads whichever contact store it
     // uses: ordinary customers, or the pool contacts of a first-level pool /
     // organization pool allocation. A list that cannot be resolved must not
@@ -962,6 +1044,7 @@ export default Vue.extend({
         if (this.isPoolList) {
           this.rememberPoolList();
           this.loadPoolAllocations();
+          this.loadPoolFilters();
           return this.loadPoolContacts();
         }
         this.queryCustomers();
@@ -979,6 +1062,7 @@ export default Vue.extend({
         if (this.isPoolList) {
           this.rememberPoolList();
           this.loadPoolAllocations();
+          this.loadPoolFilters();
           return this.loadPoolContacts();
         }
         this.queryCustomers();
@@ -1015,7 +1099,7 @@ export default Vue.extend({
     // Refresh handler for both modes (the app shell emits `page.refresh`).
     refreshPage() {
       if (this.isPoolList) {
-        this.loadPoolContacts();
+        this.refreshPoolContacts();
         return;
       }
       this.queryCustomers();
@@ -1328,6 +1412,27 @@ export default Vue.extend({
       return this.$route.name === 'poolContacts';
     },
 
+    // The check panel compares organizations inside one first-level pool. The
+    // aggregate route uses its optional pool filter; a single pool list uses
+    // its own ID.
+    poolCheckListID() {
+      if (this.isPoolRoute) {
+        return Number(this.queryParams.poolID) || 0;
+      }
+      return Number(this.queryParams.customerListID) || 0;
+    },
+
+    poolCheckInitialOrganizations() {
+      if (!this.isPoolRoute) return [];
+      const raw = this.$route.query.pool_check_org;
+      if (typeof raw === 'string') return [raw];
+      return Array.isArray(raw) ? raw.map(String) : [];
+    },
+
+    canResolvePoolDuplicates() {
+      return this.$can('pools:master_manage') && !this.workspace.organizationId;
+    },
+
     // First-level public pools carry the whole pool; organization allocations
     // are one organization's slice of it. A few row actions only make sense in
     // one of the two contexts.
@@ -1382,7 +1487,7 @@ export default Vue.extend({
 
     aggregateDepartmentOptions() {
       const departments = new Set(this.poolFilterOptions.map((option) => this.poolRowValue(option, 'allocationDepartment', 'allocation_department') || ''));
-      return Array.from(departments).sort((a, b) => a.localeCompare(b));
+      return Array.from(departments).sort(comparePoolDepartmentLabels);
     },
 
     canManagePoolContacts() {

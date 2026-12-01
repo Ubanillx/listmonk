@@ -30,7 +30,7 @@ func TestCampaignAudienceWritesStayInsideOneTransaction(t *testing.T) {
 			file: audienceFile,
 			name: "UpdateCampaignWithAudienceInWorkspace",
 			requires: []string{
-				"withWorkspaceResourceMutation(access, resourceCampaigns, []int{id}",
+				"withPreparedWorkspaceResourceMutation(access, resourceCampaigns, []int{id}, lockPoolRecipientResolution,",
 				"c.updateCampaignTx(tx, access, id, o, customerListIDs, mediaIDs, visibility)",
 				"c.updateCampaignReplyMailboxTx(tx, id, access.UserID, o.ReplyMailboxID)",
 				"c.syncCampaignAudienceTx(tx, id, access, audience)",

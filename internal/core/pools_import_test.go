@@ -73,8 +73,17 @@ func TestPoolImportAllowsEmptyNames(t *testing.T) {
 			if err != nil || result.Created != 1 || result.Conflicts != 1 || result.Existing != 0 {
 				t.Fatalf("same code with a different name: %+v, %v", result, err)
 			}
-			if len(result.Issues) != 1 || result.Issues[0].Row != 2 || result.Issues[0].Reason != "customer_code_conflict" {
+			wantIssues := 1
+			if !mode.blocklist {
+				wantIssues = 2
+			}
+			if len(result.Issues) != wantIssues || result.Issues[0].Row != 2 || result.Issues[0].Reason != "customer_code_conflict" {
 				t.Fatalf("customer-code conflict issue missing: %+v", result.Issues)
+			}
+			if !mode.blocklist {
+				if duplicate := findImportIssue(result, "email_duplicate"); duplicate == nil || duplicate.Row != 2 {
+					t.Fatalf("e-mail duplicate hint missing: %+v", result.Issues)
+				}
 			}
 			if got := env.countRows(`SELECT COUNT(*) FROM pool_contacts WHERE name=''`); got != 3 {
 				t.Fatalf("original empty names changed: %d contacts, want 3", got)

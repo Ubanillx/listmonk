@@ -1,5 +1,13 @@
 # Listmonk 工程架构与运行指南
 
+## 公海重复邮箱处置（2026-12-01）
+
+`GET /api/pools/checks/duplicate-emails/group`、`POST .../duplicate-emails/resolve` 与 `POST /api/pools/checks/email-matches` 提供组详情、合并/删除和导入预览批量查询。处置只在个人空间由平台管理员或主数据管理者执行；有活动、追踪、退信/回信或退订历史的记录拒绝自动处理。合并转移池与组织分配成员、有效剔除，状态取最严格；删除不转移成员。事务按 ID 锁联系人并与公海活动快照写入共用 advisory lock；`pool_members(contact_id)` 在 v6.77.0 加索引支撑重复标记。列表 `duplicate_email_count` 只对有效个人空间全局范围返回；导入结果提示只对个人空间全局管理者生成。来源：`internal/core/{pool_duplicate_resolve,pools,pools_tx}.go`、`internal/migrations/v6.77.0.go`、`cmd/{pools,import,handlers,audit,upgrade}.go`、`frontend/src/components/PoolChecks.vue`、`frontend/src/views/{Customers,Import}.vue`。
+
+## 公海重复邮箱检查与导入提示（2026-12-01）
+
+`GET /api/pools/checks/duplicate-emails` 是只读分组查询：先按联系人 ID 去重再按小写邮箱分组，只返回组内至少两条联系人记录的地址；`organization` 可重复并定义比较集合，`pool_id` 跟随页面，非平台管理员脱敏并限制在本组织分配范围。`GET /api/pools/contact-email-matches` 只返回数量与组织名，供新增/编辑提示。导入预载同邮箱记录，命中其他联系人时写入 `email_duplicates` 与 `email_duplicate` 提示（携带 `existing_departments`，不含邮箱），不改变导入计数、事务或黑名单行为。前端 `PoolChecks.vue` 挂在 `/pool` 汇总视图，`PoolContactForm.vue` 与 `Import.vue` 只展示提示。来源：`internal/core/pools.go`、`cmd/{pools,handlers,import}.go`、`frontend/src/components/PoolChecks.vue`、`frontend/src/views/{Customers,PoolContactForm,Import}.vue`。
+
 ## 公海回信地址支持多地址与多收信人 Reply-To（2026-11-27）
 
 公海联系人的回信邮箱（导入列 `reply_to`、联系人编辑与 API）接受一个或多个邮箱地址，用英文逗号/分号或全角逗号/分号分隔。`internal/core/pool_reply_routes.go::normalizePoolReplyTo` 逐段校验裸地址、忽略大小写去重并规范化为 `a@example.com, b@example.com`，单地址保持原大小写；CR/LF 注入、显示名形式、非 ASCII 地址与非法片段仍被拒绝：联系人 API 返回 400（消息 `invalid reply_to email address`），导入行则标记原因 `invalid_reply_to`；整串受 988 字节上限约束以容纳 `Reply-To: ` 字段名。仅改名（name-only）编辑不校验或改写既有回信地址，历史值保持可编辑。发信时 `internal/manager/manager.go` 把整串写入 `Reply-To`，客户端回信会同时投递到全部地址。活动级与组织统一回信邮箱仍是单值；快照按 `pool_reply_priority` 在客户地址列表与组织地址之间取一个来源，不混合两个来源。`campaign_pool_recipients.reply_to_snapshot` 保存完整列表，列表任一地址属于同组织 active 回信邮箱时仍关联 `reply_mailbox_id`；回信 AI 归因（`internal/core/reply_ai_delivery.go`）按列表成员匹配收信邮箱，因此回复落在其中任一已配置邮箱都能归属到原活动。`contact_first`/`organization_first` 优先级、快照不可重写与单地址行为不变。来源：`internal/core/{pool_reply_routes,pools,reply_ai_delivery}.go`、`internal/manager/manager.go`、`frontend/src/views/PoolContactForm.vue`、`i18n/{zh-CN,zh-TW,en}.json`。

@@ -1097,6 +1097,7 @@ CREATE TABLE pool_members (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (pool_id, contact_id)
 );
+CREATE INDEX IF NOT EXISTS idx_pool_members_contact ON pool_members(contact_id);
 
 CREATE TABLE org_pool_allocations (
     id BIGSERIAL PRIMARY KEY,

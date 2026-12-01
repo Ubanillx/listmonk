@@ -389,6 +389,203 @@ func (a *App) GetAllPoolContactFilters(c echo.Context) error {
 	return c.JSON(http.StatusOK, okResp{options})
 }
 
+func organizationFilterParams(c echo.Context) ([]string, bool) {
+	organizations := []string{}
+	values, ok := c.QueryParams()["organization"]
+	if !ok {
+		return organizations, false
+	}
+	for _, value := range values {
+		organizations = append(organizations, strings.TrimSpace(value))
+	}
+	return organizations, true
+}
+
+// GetPoolDuplicateEmails is the aggregate page's read-only check. Callers
+// choose which organizations to compare through repeated `organization`
+// parameters; omitting the parameter compares every visible organization.
+func (a *App) GetPoolDuplicateEmails(c echo.Context) error {
+	access, err := a.requirePoolPermission(c, auth.PermPoolsGet)
+	if err != nil {
+		return err
+	}
+	poolID, _, err := allPoolContactFilterParams(c)
+	if err != nil {
+		return err
+	}
+	organizations, filterOrganizations := organizationFilterParams(c)
+	user := auth.GetUser(c)
+	pg := a.pg.NewFromURL(c.Request().URL.Query())
+	groups, total, duplicateContacts, err := a.core.QueryDuplicatePoolEmails(
+		access.OrganizationID, user.IsPlatformAdmin(), poolID, organizations, filterOrganizations,
+		pg.Offset, pg.Limit, canManagePoolMaster(user))
+	if err != nil {
+		return err
+	}
+	if !user.IsPlatformAdmin() && !canManagePoolMaster(user) {
+		for i := range groups {
+			groups[i].ContactIDs = nil
+		}
+	}
+	return c.JSON(http.StatusOK, okResp{struct {
+		Results           []models.PoolDuplicateEmailGroup `json:"results"`
+		Total             int                              `json:"total"`
+		DuplicateContacts int                              `json:"duplicate_contacts"`
+		Page              int                              `json:"page"`
+		PerPage           int                              `json:"per_page"`
+	}{groups, total, duplicateContacts, pg.Page, pg.PerPage}})
+}
+
+type poolDuplicateResolveRequest struct {
+	Action           string   `json:"action"`
+	KeepContactID    int64    `json:"keep_contact_id"`
+	RemoveContactIDs []int64  `json:"remove_contact_ids"`
+	PoolID           int64    `json:"pool_id"`
+	Organizations    []string `json:"organizations"`
+}
+
+func (a *App) requirePersonalPoolMaster(c echo.Context) (models.WorkspaceAccess, error) {
+	access, err := a.requirePoolPermission(c, auth.PermPoolsMasterManage)
+	if err != nil {
+		return access, err
+	}
+	if access.OrganizationID > 0 {
+		return access, echo.NewHTTPError(http.StatusForbidden,
+			"switch to personal workspace to resolve shared pool contacts")
+	}
+	return access, nil
+}
+
+// GetPoolDuplicateEmailGroup returns the contacts of one duplicate group for
+// the resolution dialog. Only personal-space master-data administrators can
+// resolve shared contacts, so this detail follows the same boundary.
+func (a *App) GetPoolDuplicateEmailGroup(c echo.Context) error {
+	if _, err := a.requirePersonalPoolMaster(c); err != nil {
+		return err
+	}
+	contactID, err := strconv.ParseInt(strings.TrimSpace(c.QueryParam("contact_id")), 10, 64)
+	if err != nil || contactID <= 0 {
+		return echo.NewHTTPError(http.StatusBadRequest, "invalid contact id")
+	}
+	poolID, _, err := allPoolContactFilterParams(c)
+	if err != nil {
+		return err
+	}
+	organizations, filterOrganizations := organizationFilterParams(c)
+	contacts, err := a.core.GetDuplicatePoolEmailGroup(contactID, poolID, organizations, filterOrganizations)
+	if err != nil {
+		return err
+	}
+	if !auth.GetUser(c).IsPlatformAdmin() {
+		for i := range contacts {
+			contacts[i].Email = models.MaskPoolEmail(contacts[i].Email)
+			contacts[i].Masked = true
+		}
+	}
+	return c.JSON(http.StatusOK, okResp{contacts})
+}
+
+// ResolvePoolDuplicateContacts merges or removes the selected duplicate
+// contacts. Historical campaign, tracking, reply and unsubscribe records make
+// the group ineligible; the core rechecks this inside the transaction.
+func (a *App) ResolvePoolDuplicateContacts(c echo.Context) error {
+	if _, err := a.requirePersonalPoolMaster(c); err != nil {
+		return err
+	}
+	var req poolDuplicateResolveRequest
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+	if req.KeepContactID <= 0 || len(req.RemoveContactIDs) == 0 {
+		return echo.NewHTTPError(http.StatusBadRequest, "keep_contact_id and remove_contact_ids are required")
+	}
+	result, err := a.core.ResolvePoolDuplicateContacts(req.Action, req.KeepContactID, req.RemoveContactIDs,
+		req.PoolID, req.Organizations, len(req.Organizations) > 0)
+	if err != nil {
+		return err
+	}
+	setAuditObjectID(c, strconv.FormatInt(result.KeepID, 10))
+	setAuditMetadata(c, map[string]any{
+		"action":             result.Action,
+		"keep_contact":       result.KeepID,
+		"remove_contact_ids": req.RemoveContactIDs,
+		"removed":            result.Removed,
+		"result_status":      result.Status,
+		"pool_id":            req.PoolID,
+		"organizations":      req.Organizations,
+	})
+	return c.JSON(http.StatusOK, okResp{result})
+}
+
+type poolPreviewEmailMatchRequest struct {
+	Emails []string `json:"emails"`
+}
+
+// GetPoolPreviewEmailMatches powers the import preview hint. The scope matches
+// the single-address lookup; the handler bounds the batch size.
+func (a *App) GetPoolPreviewEmailMatches(c echo.Context) error {
+	access, err := a.requirePoolPermission(c, auth.PermPoolsMasterManage)
+	if err != nil {
+		return err
+	}
+	var req poolPreviewEmailMatchRequest
+	if err := c.Bind(&req); err != nil {
+		return err
+	}
+	if len(req.Emails) > 500 {
+		return echo.NewHTTPError(http.StatusBadRequest, "at most 500 e-mail addresses can be checked at once")
+	}
+	for _, email := range req.Emails {
+		if len(email) > 320 {
+			return echo.NewHTTPError(http.StatusBadRequest, "e-mail address is too long")
+		}
+	}
+	user := auth.GetUser(c)
+	if access.OrganizationID > 0 {
+		// The import result hint is disabled for organization workspaces, so
+		// the preview must not disclose a different, organization-scoped set.
+		return c.JSON(http.StatusOK, okResp{struct {
+			Matches []models.PoolEmailMatch `json:"matches"`
+		}{[]models.PoolEmailMatch{}}})
+	}
+	matches, err := a.core.MatchPoolContactEmailBatch(access.OrganizationID, user.IsPlatformAdmin(), req.Emails, canManagePoolMaster(user))
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, okResp{struct {
+		Matches []models.PoolEmailMatch `json:"matches"`
+	}{matches}})
+}
+
+// GetPoolContactEmailMatches powers the create/edit hint. It discloses only
+// how many other contacts already use the address and their departments.
+func (a *App) GetPoolContactEmailMatches(c echo.Context) error {
+	user := auth.GetUser(c)
+	if !user.IsPlatformAdmin() && !user.HasPerm(auth.PermPoolsGet) {
+		return echo.NewHTTPError(http.StatusForbidden, "permission denied: "+auth.PermPoolsGet)
+	}
+	access, err := a.workspaceAccess(c)
+	if err != nil {
+		return err
+	}
+	excludeContactID := int64(0)
+	if raw := strings.TrimSpace(c.QueryParam("exclude_contact_id")); raw != "" {
+		excludeContactID, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || excludeContactID < 0 {
+			return echo.NewHTTPError(http.StatusBadRequest, "invalid contact id")
+		}
+	}
+	count, departments, err := a.core.MatchPoolContactEmails(strings.TrimSpace(c.QueryParam("email")),
+		excludeContactID, access.OrganizationID, user.IsPlatformAdmin(), canManagePoolMaster(user))
+	if err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, okResp{struct {
+		Count       int      `json:"count"`
+		Departments []string `json:"departments"`
+	}{count, departments}})
+}
+
 func allPoolContactFilterParams(c echo.Context) (int64, *string, error) {
 	params := c.Request().URL.Query()
 	var poolID int64

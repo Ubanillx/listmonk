@@ -1,5 +1,17 @@
 # 业务逻辑
 
+## 公海重复邮箱处置（2026-12-01）
+
+重复组的合并/删除只允许个人空间的平台管理员或 `pools:master_manage` 主数据管理者；组织空间 403，检查分组的 `contact_ids` 也只返回给主数据管理者。被移除记录只要在 `campaign_pool_recipients`、`campaign_recipients`、`campaign_views`、`link_clicks`、`bounces`、`reply_ai_events`、`reply_bounce_events`、`campaign_unsubscriptions` 或 `campaign_send_errors`（pool）中存在历史，就整笔 409 拒绝，避免删除投递快照、追踪归属或旧退订 UUID。事务按 ID 排序 `FOR UPDATE` 锁联系人，并与公海活动快照写入共用 `pg_advisory_xact_lock`；活动保存与 `attachPoolToCampaignTx` 也在资源行锁之前取同一把锁，避免“活动行/收件人行 + advisory”反向锁序。状态取最严格（`blocklisted` > `archived` > `active`）；有效组织剔除按 `(pool, organization)` 去重后转到保留记录，保留记录已有有效剔除时保留原值；合并还补齐池成员和组织分配成员（仅补缺，保留记录既有状态优先），删除不转移成员。空邮箱、`keep` 在移除列表、超过 100 条及组织/池范围外请求都拒绝。
+
+列表的 `duplicate_email_count` 只在有效个人空间全局范围计算，要求对方联系人确有公海成员并排除空邮箱和当前行；组织空间不返回跨组织计数。导入结果的 `email_duplicate` 提示只对个人空间全局主数据管理者生成；导入预览通过批量接口检查前 5 行，最多 500 个唯一邮箱，组织空间不显示预览或结果提示，失败不影响导入。来源：`internal/core/pool_duplicate_resolve.go`、`internal/core/{pools,pools_tx,campaign_audience_tx}.go`、`cmd/pools.go`、`cmd/import.go`、`frontend/src/components/PoolChecks.vue`、`frontend/src/views/{Customers,Import}.vue`、`frontend/cypress/e2e/{pool-duplicate-checks,pool-email-duplicate-import}.cy.js`。
+
+## 公海重复邮箱检查与提示（2026-12-01）
+
+公海汇总页的只读检查面板先按 `pool_contacts.id` 去重，再以 `LOWER(email)` 分组，只返回同一邮箱对应两条及以上联系人记录的分组；同一联系人挂在多个公海仍计一次，空邮箱不参与。面板勾选的“比较组织”是可重复的 `organization` 集合，决定参与比较的 `allocation_department`；未提供时比较全部可见组织，空集合返回空结果。平台管理员沿用汇总列表的组织/个人范围与明文规则；组织空间只看到本组织分配成员（active/removed），非平台管理员邮箱始终脱敏。`pool_id` 跟随页面公海筛选，搜索不参与该检查，避免只命中组内一行时把组清空。
+
+导入在订阅模式下预载同邮箱联系人并在事务内逐行比较：地址已存在于其他联系人（含文件内较早行）时增加 `email_duplicates` 计数和 `email_duplicate` 提示，列出已存在的组织名（不含邮箱），仍按原规则导入；`valid/created/existing/conflicts/invalid/duplicates` 语义、黑名单模式、客户编号冲突和事务回滚不变。新增/编辑表单的邮箱提示是只读请求，只返回数量和部门名，编辑时排除自身；不阻断保存，无读取权限时静默不显示。来源：`internal/core/pools.go::{QueryDuplicatePoolEmails,MatchPoolContactEmails,ImportPoolContacts}`、`cmd/pools.go`、`frontend/src/components/PoolChecks.vue`、`frontend/src/views/{Customers,PoolContactForm,Import}.vue`。
+
 ## 回信检测与处理开关（2026-11-05，v6.73.0）
 
 `scan_enabled` 控制本邮箱是否自动检测；`ai_enabled`、`bounce_enabled` 只表示处理选择。总开关关闭后保留连接与两个子选项，后台候选和 AI/退信提交事务均必须重验，不能继续产生自动处理副作用。连接可先单独保存/测试，两项未选时不处理；各全局服务和邮箱生命周期继续独立生效。迁移仅第一次回填旧选择，重复升级不重启暂停；省略字段的旧 API 客户端按原子开关推断。来源：`cmd/reply_mailbox_scan_test.go`、`internal/migrations/v6.73.0{,_test}.go`、`frontend/cypress/e2e/reply-mailbox-config.cy.js`。

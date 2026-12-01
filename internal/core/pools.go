@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/mail"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -422,6 +423,19 @@ func (c *Core) AuthorizePoolContactEdit(poolID int, organizationID, contactID in
 	return nil
 }
 
+// poolDuplicateEmailCountSelect marks rows whose e-mail appears on another
+// pool contact. Only effective personal-space global scope receives the count;
+// organization workspaces must not learn about cross-organization records.
+func poolDuplicateEmailCountSelect(platformAdmin bool) string {
+	if !platformAdmin {
+		return "0 AS duplicate_email_count"
+	}
+	return `(SELECT COUNT(DISTINCT dup.id) FROM pool_contacts dup
+		JOIN pool_members dpm ON dpm.contact_id=dup.id
+		JOIN customer_lists dcl ON dcl.id=dpm.pool_id AND dcl.type='pool'
+		WHERE dup.id<>pc.id AND pc.email<>'' AND LOWER(dup.email)=LOWER(pc.email)) AS duplicate_email_count`
+}
+
 // QueryPoolContacts returns one server-paginated page of the contacts of a
 // first-level pool or one of its organization allocations, together with the
 // total number of rows matching the same filters. Complete records are returned
@@ -515,13 +529,14 @@ func (c *Core) QueryPoolContacts(poolID int, organizationID int, platformAdmin b
 	// The filtered rows are built as a subquery so the requested sort can be
 	// applied outside a DISTINCT ON selection, whose ORDER BY prefix is fixed.
 	exclusionSelect += ", " + unsubscribed + " AS unsubscribed"
+	duplicateCountSelect := poolDuplicateEmailCountSelect(platformAdmin)
 	inner := `SELECT pc.id, pc.uuid, pc.customer_code, pc.email, pc.reply_to, pc.name, pc.allocation_department, pc.status, pc.created_at, pc.updated_at,
-			` + exclusionSelect + `
+			` + exclusionSelect + `, ` + duplicateCountSelect + `
 		FROM pool_contacts pc JOIN pool_members pm ON pm.contact_id=pc.id` + join + `
 		WHERE pm.pool_id=$1` + where
 	if !platformAdmin {
 		inner = `SELECT DISTINCT ON (pc.id) pc.id, pc.uuid, pc.customer_code, pc.email, pc.reply_to, pc.name, pc.allocation_department, pc.status, pc.created_at, pc.updated_at,
-			` + exclusionSelect + `
+			` + exclusionSelect + `, ` + duplicateCountSelect + `
 			FROM pool_contacts pc JOIN pool_members pm ON pm.contact_id=pc.id` + join + `
 			WHERE pm.pool_id=$1` + where + ` ORDER BY pc.id, psm.updated_at DESC`
 	}
@@ -674,6 +689,7 @@ func (c *Core) QueryAllPoolContacts(organizationID int, platformAdmin bool, pool
 
 	where += " AND (" + contactStatus + ")"
 	exclusionSelect += ", " + unsubscribed + " AS unsubscribed"
+	duplicateCountSelect := poolDuplicateEmailCountSelect(platformAdmin)
 	from := ` FROM pool_contacts pc
 		JOIN pool_members pm ON pm.contact_id=pc.id
 		JOIN customer_lists cl ON cl.id=pm.pool_id AND cl.type='pool'` + join + where
@@ -701,7 +717,7 @@ func (c *Core) QueryAllPoolContacts(organizationID int, platformAdmin bool, pool
 	q := `SELECT * FROM (
 		SELECT pc.id, pc.uuid, pc.customer_code, pc.email, pc.reply_to, pc.name, pc.allocation_department,
 			pc.status, pc.created_at, pc.updated_at, pm.pool_id, cl.name AS pool_name,
-			` + exclusionSelect + from + `
+			` + exclusionSelect + `, ` + duplicateCountSelect + from + `
 	) pool_rows ORDER BY ` + sortExpr + fmt.Sprintf(
 		` OFFSET $%d LIMIT (CASE WHEN $%d < 1 THEN NULL ELSE $%d END)`, len(args)+1, len(args)+2, len(args)+2)
 	pageArgs := append(append([]any{}, args...), offset, limit)
@@ -747,6 +763,128 @@ func (c *Core) QueryAllPoolContactFilterOptions(organizationID int, platformAdmi
 		return nil, err
 	}
 	return options, nil
+}
+
+// QueryDuplicatePoolEmails groups the visible pool contacts by e-mail and
+// returns the addresses stored as more than one contact. organizations is the
+// set the caller chose to compare; filterOrganizations distinguishes "every
+// visible contact" from an empty selection, which yields no groups instead of
+// silently ignoring the filter. Scope and masking follow QueryAllPoolContacts.
+func (c *Core) QueryDuplicatePoolEmails(organizationID int, platformAdmin bool, poolID int64, organizations []string, filterOrganizations bool, offset, limit int, globalScope ...bool) ([]models.PoolDuplicateEmailGroup, int, int, error) {
+	plaintext := platformAdmin
+	platformAdmin = organizationID <= 0 && (platformAdmin || (len(globalScope) > 0 && globalScope[0]))
+	if poolID < 0 {
+		return nil, 0, 0, echo.NewHTTPError(http.StatusBadRequest, "invalid pool id")
+	}
+	if !platformAdmin && organizationID <= 0 {
+		return []models.PoolDuplicateEmailGroup{}, 0, 0, nil
+	}
+
+	args := []any{}
+	joins := ""
+	where := " WHERE pc.email <> ''"
+	if !platformAdmin {
+		args = append(args, organizationID)
+		joins = ` JOIN org_pool_allocations ps ON ps.pool_id=pm.pool_id AND ps.organization_id=$1 AND ` + poolAllocationReadPredicate("ps") + `
+			JOIN org_pool_allocation_members psm ON psm.allocation_id=ps.id AND psm.contact_id=pc.id`
+		where += ` AND psm.status IN ('active','removed')`
+	}
+	if poolID > 0 {
+		args = append(args, poolID)
+		where += " AND pm.pool_id=$" + strconv.Itoa(len(args))
+	}
+	if filterOrganizations {
+		args = append(args, pq.Array(organizations))
+		where += " AND BTRIM(pc.allocation_department) = ANY($" + strconv.Itoa(len(args)) + "::TEXT[])"
+	}
+
+	// Grouping by pc.id first collapses one contact that belongs to several
+	// visible pools, so it is counted once and cannot create a false duplicate.
+	visible := `SELECT pc.id, pc.email, BTRIM(pc.allocation_department) AS department
+		FROM pool_contacts pc
+		JOIN pool_members pm ON pm.contact_id=pc.id
+		JOIN customer_lists cl ON cl.id=pm.pool_id AND cl.type='pool'` + joins + where + `
+		GROUP BY pc.id, pc.email, pc.allocation_department`
+	grouped := `SELECT LOWER(email) AS email_key, MIN(email) AS email, COUNT(*) AS contacts,
+			ARRAY_AGG(DISTINCT department ORDER BY department) AS departments,
+			ARRAY_AGG(DISTINCT id ORDER BY id) AS contact_ids
+		FROM (` + visible + `) visible_contacts
+		GROUP BY LOWER(email)
+		HAVING COUNT(*) > 1`
+
+	var totals struct {
+		Total             int `db:"total"`
+		DuplicateContacts int `db:"duplicate_contacts"`
+	}
+	if err := c.db.Get(&totals, `SELECT COUNT(*) AS total, COALESCE(SUM(contacts),0) AS duplicate_contacts
+		FROM (`+grouped+`) grouped_emails`, args...); err != nil {
+		return nil, 0, 0, err
+	}
+
+	q := `SELECT email, contacts, departments, contact_ids FROM (` + grouped + `) grouped_emails
+		ORDER BY contacts DESC, email ASC` + fmt.Sprintf(
+		` OFFSET $%d LIMIT (CASE WHEN $%d < 1 THEN NULL ELSE $%d END)`, len(args)+1, len(args)+2, len(args)+2)
+	pageArgs := append(append([]any{}, args...), offset, limit)
+	var rows []struct {
+		Email       string         `db:"email"`
+		Contacts    int            `db:"contacts"`
+		Departments pq.StringArray `db:"departments"`
+		ContactIDs  pq.Int64Array  `db:"contact_ids"`
+	}
+	if err := c.db.Select(&rows, q, pageArgs...); err != nil {
+		return nil, 0, 0, err
+	}
+	out := make([]models.PoolDuplicateEmailGroup, 0, len(rows))
+	for _, row := range rows {
+		group := models.PoolDuplicateEmailGroup{
+			Email: row.Email, Contacts: row.Contacts, Departments: []string(row.Departments),
+			ContactIDs: []int64(row.ContactIDs),
+		}
+		if !plaintext {
+			group.Email = models.MaskPoolEmail(group.Email)
+			group.Masked = true
+		}
+		out = append(out, group)
+	}
+	return out, totals.Total, totals.DuplicateContacts, nil
+}
+
+// MatchPoolContactEmails returns how many other contacts already use the same
+// address and where they are allocated. It never returns contact details or
+// addresses, and follows the same visible scope as the aggregate pool list.
+func (c *Core) MatchPoolContactEmails(email string, excludeContactID int64, organizationID int, platformAdmin bool, globalScope ...bool) (int, []string, error) {
+	email = strings.TrimSpace(email)
+	if email == "" {
+		return 0, []string{}, nil
+	}
+	fullScope := organizationID <= 0 && (platformAdmin || (len(globalScope) > 0 && globalScope[0]))
+	if !fullScope && organizationID <= 0 {
+		return 0, []string{}, nil
+	}
+	args := []any{email, excludeContactID}
+	joins := ` JOIN pool_members pm ON pm.contact_id=pc.id
+		JOIN customer_lists cl ON cl.id=pm.pool_id AND cl.type='pool'`
+	where := ""
+	if !fullScope {
+		args = append(args, organizationID)
+		joins += ` JOIN org_pool_allocations ps ON ps.pool_id=pm.pool_id AND ps.organization_id=$3 AND ` + poolAllocationReadPredicate("ps") + `
+			JOIN org_pool_allocation_members psm ON psm.allocation_id=ps.id AND psm.contact_id=pc.id`
+		where = ` AND psm.status IN ('active','removed')`
+	}
+	var out struct {
+		Count       int            `db:"count"`
+		Departments pq.StringArray `db:"departments"`
+	}
+	if err := c.db.Get(&out, `SELECT COUNT(*) AS count,
+		COALESCE(ARRAY_AGG(DISTINCT department ORDER BY department), '{}') AS departments
+		FROM (
+			SELECT DISTINCT pc.id, BTRIM(pc.allocation_department) AS department
+			FROM pool_contacts pc`+joins+`
+			WHERE LOWER(pc.email)=LOWER($1) AND pc.id<>$2`+where+`
+		) matches`, args...); err != nil {
+		return 0, nil, err
+	}
+	return out.Count, []string(out.Departments), nil
 }
 
 func (c *Core) CreatePoolContact(poolID int, p models.PoolContact) (models.PoolContact, error) {
@@ -917,7 +1055,15 @@ func (c *Core) UpdatePoolContact(poolID int, contactID int64, p models.PoolConta
 // the HTTP parser. A contact is reused when all imported identity fields
 // match; same-code differences are retained as separate contacts and written
 // to the pool conflict audit table, matching the existing pool merge policy.
+// ImportPoolContacts imports the business fields used by the unified
+// public-pool import and reports duplicate-address hints. The scoped variant
+// lets the handler disable cross-organization hints for organization
+// workspaces.
 func (c *Core) ImportPoolContacts(poolID, userID int, rows []models.PoolContactImportRow, blocklist bool) (models.PoolContactImportResult, error) {
+	return c.ImportPoolContactsScoped(poolID, userID, rows, blocklist, true)
+}
+
+func (c *Core) ImportPoolContactsScoped(poolID, userID int, rows []models.PoolContactImportRow, blocklist, includeEmailHints bool) (models.PoolContactImportResult, error) {
 	result := models.PoolContactImportResult{Target: models.CustomerListTypePool, PoolID: poolID, Total: len(rows)}
 	if poolID <= 0 {
 		return result, echo.NewHTTPError(http.StatusBadRequest, "pool_id is required")
@@ -945,6 +1091,54 @@ func (c *Core) ImportPoolContacts(poolID, userID int, rows []models.PoolContactI
 		key := normalizePoolAllocationDepartment(department.Name)
 		validDepartments[key] = struct{}{}
 		departmentOrganizations[key] = department.ID
+	}
+
+	// Preload existing contacts that share an address with this file so each
+	// imported row can be checked without one query per row. The index keeps
+	// IDs and department counts per address, so large imports stay linear.
+	// Blocklist mode updates suppression only and does not report duplicate
+	// storage.
+	type poolEmailIndex struct {
+		IDs         map[int64]struct{}
+		Departments map[string]int
+	}
+	includeDuplicateHints := !blocklist && includeEmailHints
+	emailIndex := make(map[string]*poolEmailIndex)
+	if includeDuplicateHints {
+		emailSet := make(map[string]struct{}, len(rows))
+		for _, row := range rows {
+			if address := strings.ToLower(strings.TrimSpace(row.Email)); address != "" {
+				emailSet[address] = struct{}{}
+			}
+		}
+		if len(emailSet) > 0 {
+			addresses := make([]string, 0, len(emailSet))
+			for address := range emailSet {
+				addresses = append(addresses, address)
+			}
+			var records []struct {
+				ID         int64  `db:"id"`
+				Email      string `db:"email"`
+				Department string `db:"allocation_department"`
+			}
+			if err := tx.Select(&records, `SELECT DISTINCT pc.id,pc.email,pc.allocation_department
+				FROM pool_contacts pc
+				JOIN pool_members pm ON pm.contact_id=pc.id
+				JOIN customer_lists cl ON cl.id=pm.pool_id AND cl.type='pool'
+				WHERE LOWER(pc.email) = ANY($1::TEXT[])`, pq.Array(addresses)); err != nil {
+				return result, err
+			}
+			for _, record := range records {
+				key := strings.ToLower(strings.TrimSpace(record.Email))
+				index := emailIndex[key]
+				if index == nil {
+					index = &poolEmailIndex{IDs: make(map[int64]struct{}), Departments: make(map[string]int)}
+					emailIndex[key] = index
+				}
+				index.IDs[record.ID] = struct{}{}
+				index.Departments[strings.TrimSpace(record.Department)]++
+			}
+		}
 	}
 
 	seen := make(map[string]struct{}, len(rows))
@@ -1050,6 +1244,45 @@ func (c *Core) ImportPoolContacts(poolID, userID int, rows []models.PoolContactI
 					return result, err
 				}
 				result.Conflicts++
+			}
+		}
+
+		if includeDuplicateHints {
+			lowerEmail := strings.ToLower(email)
+			index := emailIndex[lowerEmail]
+			if index == nil {
+				index = &poolEmailIndex{IDs: make(map[int64]struct{}), Departments: make(map[string]int)}
+				emailIndex[lowerEmail] = index
+			}
+			_, selfKnown := index.IDs[contactID]
+			others := len(index.IDs)
+			if selfKnown {
+				others--
+			}
+			if others > 0 {
+				selfDepartments := 0
+				if selfKnown {
+					selfDepartments = 1
+				}
+				duplicateDepartments := make([]string, 0, len(index.Departments))
+				for name, count := range index.Departments {
+					if name == department && count == selfDepartments {
+						continue
+					}
+					duplicateDepartments = append(duplicateDepartments, name)
+				}
+				if len(duplicateDepartments) > 0 {
+					sort.Strings(duplicateDepartments)
+					result.EmailDuplicates++
+					duplicateIssue := issue
+					duplicateIssue.Reason = "email_duplicate"
+					duplicateIssue.ExistingDepartments = duplicateDepartments
+					addIssue(duplicateIssue)
+				}
+			}
+			if !selfKnown {
+				index.IDs[contactID] = struct{}{}
+				index.Departments[department]++
 			}
 		}
 

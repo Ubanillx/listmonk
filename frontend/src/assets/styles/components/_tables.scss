@@ -3,6 +3,12 @@
   overflow-x: auto;
 }
 
+// Buefy's mobile sort renders an unlabeled select with object values. Keep the
+// desktop sortable headers and mobile cards instead of the unusable control.
+.table-mobile-sort {
+  display: none;
+}
+
 .main table {
   thead th {
     border-bottom: 1px solid var(--lm-color-border-strong);

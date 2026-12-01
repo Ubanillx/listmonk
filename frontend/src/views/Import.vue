@@ -52,10 +52,10 @@
             <customer-list-selector :key="activeImportTab"
               :label="$t(poolImport ? 'menu.poolLists' : 'globals.terms.customer_lists')"
               :placeholder="poolImport ? $t('import.selectPoolList') : $t('import.listSubHelp')"
-              :message="poolImport ? $t('import.poolListHelp') : ''"
+              :message="poolImport && !selectedPoolLists.length ? $t('import.poolListHelp') : ''"
               v-model="form.customer_lists" :selected="form.customer_lists" :all="importListOptions"
               :max-selected="poolImport ? 1 : 0" />
-            <p v-if="canCreateList" class="import-list-create">
+            <p v-if="canCreateList && !selectedPoolLists.length" class="import-list-create">
               {{ $t('import.noListPrompt') }}
               <a href="#" data-cy="import-create-list" @click.prevent="showCreateList">
                 {{ $t(poolImport ? 'import.createPoolList' : 'import.createPrivateList') }}
@@ -64,10 +64,14 @@
           </div>
           <p v-if="hasInvalidPoolSelection" class="help has-text-danger">{{ $t('import.poolListSelectionError') }}</p>
 
-          <div v-if="poolImport && selectedPoolLists.length === 1 && $can('pools:manage', 'pools:delivery_manage')"
-            class="import-pool-manager" data-cy="import-pool-manager">
-            <pool-manager :key="selectedPoolLists[0].id" :pool="selectedPoolLists[0]" />
-          </div>
+          <details v-if="poolImport && selectedPoolLists.length === 1 && $can('pools:manage', 'pools:delivery_manage')"
+            class="import-pool-bindings" data-cy="import-pool-bindings">
+            <summary class="title is-6">{{ $t('import.poolBindingsTitle') }}</summary>
+            <p class="help import-pool-bindings__help">{{ $t('import.poolBindingsHelp') }}</p>
+            <div class="import-pool-manager" data-cy="import-pool-manager">
+              <pool-manager :key="selectedPoolLists[0].id" :pool="selectedPoolLists[0]" />
+            </div>
+          </details>
 
           <b-field :label="$t('import.csvFile')" label-position="on-border">
             <b-upload v-model="form.file" drag-drop expanded :accept="uploadAccept">
@@ -93,7 +97,7 @@
           <div v-if="preview.columns.length" class="columns">
             <div class="column">
               <b-field :label="$t('import.mapEmailField')" :message="poolImport ? $t('import.poolRequiredFieldHelp') : ''">
-                <b-select v-model="form.fieldMap.email" expanded>
+                <b-select v-model="form.fieldMap.email" expanded @input="schedulePreviewDuplicateCheck">
                   <option value="">{{ $t('globals.terms.none') }}</option>
                   <option v-for="col in preview.columns" :key="`email-${col.value}`" :value="col.value">
                     {{ col.label }}
@@ -157,6 +161,16 @@
 
           <div class="box" v-if="preview.columns.length > 0">
             <h5 class="title is-size-6">{{ $t('import.preview') }}</h5>
+            <p v-if="previewDuplicateCount" class="notification is-warning is-light"
+              data-cy="import-preview-duplicates">
+              {{ $t('import.previewDuplicateBanner', { count: previewDuplicateCount }) }}
+            </p>
+            <p v-if="previewDuplicateError" class="help has-text-danger" data-cy="import-preview-duplicates-error">
+              {{ $t('import.previewDuplicateError') }}
+              <button type="button" class="button is-text is-small" @click="schedulePreviewDuplicateCheck">
+                {{ $t('globals.buttons.retry') }}
+              </button>
+            </p>
             <div class="preview-table-wrap">
               <b-table
                 :data="preview.rows"
@@ -166,6 +180,13 @@
                 hoverable
                 class="preview-table"
               >
+                <b-table-column v-slot="props" :label="$t('import.previewDuplicateColumn')" width="110">
+                  <b-tag v-if="previewDuplicateForRow(props.row)" type="is-warning"
+                    class="preview-duplicate-tag" :title="previewDuplicateTooltip(props.row)"
+                    data-cy="import-preview-duplicate-tag">
+                    {{ $t('import.previewDuplicateTag') }}
+                  </b-tag>
+                </b-table-column>
                 <b-table-column
                   v-for="col in preview.columns"
                   :key="`preview-col-${col.index}`"
@@ -267,6 +288,37 @@
           <b-tag type="is-danger">{{ $t('import.poolResultBlocklisted', { count: poolImportResult.blocklisted }) }}</b-tag>
         </p>
 
+        <section v-if="poolEmailDuplicateIssues.length" class="import-email-duplicates"
+          aria-labelledby="import-email-duplicates-title" data-cy="pool-email-duplicate-hints">
+          <div class="import-email-duplicates__heading">
+            <b-icon icon="email-alert-outline" type="is-warning" />
+            <div class="import-email-duplicates__title">
+              <h4 id="import-email-duplicates-title" class="title is-6">{{ $t('import.poolEmailDuplicateTitle') }}</h4>
+              <p class="help">{{ $t('import.poolEmailDuplicateHelp') }}</p>
+            </div>
+            <b-tag type="is-warning" class="is-light import-email-duplicates__count"
+              data-cy="pool-result-email-duplicates">
+              {{ $t('import.poolEmailDuplicateCount', { count: poolEmailDuplicateIssues.length }) }}
+            </b-tag>
+          </div>
+          <div class="import-email-duplicates__table-wrap">
+            <b-table :data="poolEmailDuplicateIssues" :mobile-cards="true" striped hoverable>
+              <b-table-column field="row" :label="$t('import.poolResultRow')" width="70" v-slot="props">
+                {{ props.row.row }}
+              </b-table-column>
+              <b-table-column field="customer_code" :label="$t('import.poolResultCustomerCode')" width="140" v-slot="props">
+                <span class="issue-code">{{ props.row.customerCode || '-' }}</span>
+              </b-table-column>
+              <b-table-column field="allocation_department" :label="$t('import.poolResultDepartment')" width="160" v-slot="props">
+                {{ props.row.allocationDepartment || '-' }}
+              </b-table-column>
+              <b-table-column field="existing_departments" :label="$t('import.poolResultExistingDepartments')" v-slot="props">
+                {{ existingDepartmentsLabel(props.row) }}
+              </b-table-column>
+            </b-table>
+          </div>
+        </section>
+
         <section class="import-issues" aria-labelledby="import-issues-title">
           <div class="import-issues-heading" :class="{ 'has-no-issues': !poolImportIssues.length }">
             <div class="import-issues-title">
@@ -323,7 +375,7 @@
                 </b-tag>
               </b-table-column>
               <b-table-column field="reason_detail" :label="$t('import.poolResultReason')" v-slot="props">
-                {{ poolIssueReason(props.row.reason, props.row.allocationDepartment) }}
+                {{ poolIssueReason(props.row) }}
               </b-table-column>
               <b-table-column field="actions" :label="$t('import.poolResultAction')" width="100" centered v-slot="props">
                 <button type="button" class="button is-text is-small" data-cy="view-pool-issue" @click="showPoolIssue(props.row)">
@@ -356,7 +408,7 @@
             <div><dt>{{ $t('import.poolResultCustomerCode') }}</dt><dd>{{ selectedPoolIssue.customerCode || '-' }}</dd></div>
             <div><dt>{{ $t('import.poolResultDepartment') }}</dt><dd>{{ selectedPoolIssue.allocationDepartment || '-' }}</dd></div>
             <div><dt>{{ $t('import.poolResultErrorType') }}</dt><dd>{{ issueTypeLabel(selectedPoolIssue.reason) }}</dd></div>
-            <div><dt>{{ $t('import.poolResultReason') }}</dt><dd>{{ poolIssueReason(selectedPoolIssue.reason, selectedPoolIssue.allocationDepartment) }}</dd></div>
+            <div><dt>{{ $t('import.poolResultReason') }}</dt><dd>{{ poolIssueReason(selectedPoolIssue) }}</dd></div>
           </dl>
           <div class="buttons is-right">
             <b-button @click="issueDetailVisible = false">{{ $t('globals.buttons.close') }}</b-button>
@@ -450,6 +502,10 @@ export default Vue.extend({
         firstRowHeader: true,
         error: '',
       },
+      previewDuplicateMatches: {},
+      previewDuplicateTimer: null,
+      previewDuplicateSerial: 0,
+      previewDuplicateError: false,
 
       // Initial page load still has to wait for the status API to return
       // to either show the form or the status box.
@@ -470,6 +526,10 @@ export default Vue.extend({
   },
 
   watch: {
+    activeImportTab() {
+      this.resetPreviewDuplicateCheck();
+    },
+
     'form.mode': function formMode() {
       // Select the appropriate status radio whenever mode changes.
       this.$nextTick(() => {
@@ -553,6 +613,7 @@ export default Vue.extend({
     },
 
     clearPreview() {
+      this.resetPreviewDuplicateCheck();
       this.preview.columns = [];
       this.preview.rows = [];
       this.preview.rawRows = [];
@@ -569,6 +630,64 @@ export default Vue.extend({
         return '';
       }
       return row[idx];
+    },
+
+    schedulePreviewDuplicateCheck() {
+      clearTimeout(this.previewDuplicateTimer);
+      this.previewDuplicateSerial += 1;
+      const serial = this.previewDuplicateSerial;
+      this.previewDuplicateMatches = {};
+      this.previewDuplicateError = false;
+      if (!this.poolImport || !this.previewEmailColumn || !this.preview.rows.length) {
+        return;
+      }
+      const emails = [];
+      const seen = new Set();
+      this.preview.rows.forEach((row) => {
+        const value = String(this.getCellValue(row, this.previewEmailColumn.index) || '')
+          .trim().toLowerCase();
+        if (!value || seen.has(value)) return;
+        seen.add(value);
+        emails.push(value);
+      });
+      if (!emails.length) return;
+      this.previewDuplicateTimer = setTimeout(() => {
+        this.$api.getPoolPreviewEmailMatches({ emails: emails.slice(0, 500) }).then((resp) => {
+          if (serial !== this.previewDuplicateSerial) return;
+          const matches = (resp && resp.matches) || [];
+          const byEmail = {};
+          matches.forEach((match) => {
+            if (match && match.email) byEmail[String(match.email).toLowerCase()] = match;
+          });
+          this.previewDuplicateMatches = byEmail;
+        }).catch(() => {
+          if (serial !== this.previewDuplicateSerial) return;
+          this.previewDuplicateError = true;
+        });
+      }, 300);
+    },
+
+    resetPreviewDuplicateCheck() {
+      clearTimeout(this.previewDuplicateTimer);
+      this.previewDuplicateSerial += 1;
+      this.previewDuplicateMatches = {};
+      this.previewDuplicateError = false;
+    },
+
+    previewDuplicateForRow(row) {
+      if (!this.previewEmailColumn) return null;
+      const email = String(this.getCellValue(row, this.previewEmailColumn.index) || '')
+        .trim().toLowerCase();
+      return this.previewDuplicateMatches[email] || null;
+    },
+
+    previewDuplicateTooltip(row) {
+      const match = this.previewDuplicateForRow(row);
+      if (!match) return '';
+      const departments = (match.departments || [])
+        .map((department) => department || this.$t('pool.unassignedDepartment'))
+        .join('、');
+      return this.$t('import.previewDuplicateTooltip', { departments: departments || '-' });
     },
 
     getPreviewColumnWidth(col) {
@@ -673,6 +792,7 @@ export default Vue.extend({
       this.form.fieldMap.allocation_department = '';
       this.form.fieldMap.reply_to = '';
       this.autoMapFields();
+      this.$nextTick(this.schedulePreviewDuplicateCheck);
     },
 
     parseCSVRows(file) {
@@ -907,6 +1027,7 @@ export default Vue.extend({
               ...issue,
               customerCode: issue.customerCode || issue.customer_code || '',
               allocationDepartment: issue.allocationDepartment || issue.allocation_department || '',
+              existingDepartments: issue.existingDepartments || issue.existing_departments || [],
             })),
           };
           this.issueFilter = 'all';
@@ -960,7 +1081,9 @@ export default Vue.extend({
       return false;
     },
 
-    poolIssueReason(reason, department) {
+    poolIssueReason(issue) {
+      const reason = issue && issue.reason;
+      const department = (issue && issue.allocationDepartment) || '';
       const labels = {
         customer_code_required: this.$t('import.poolIssueCustomerCodeRequired'),
         name_required: this.$t('import.poolIssueNameRequired'),
@@ -1016,6 +1139,13 @@ export default Vue.extend({
       this.issueDetailVisible = true;
     },
 
+    existingDepartmentsLabel(issue) {
+      const departments = (issue && issue.existingDepartments) || [];
+      return departments.map(
+        (department) => department || this.$t('pool.unassignedDepartment'),
+      ).join('、') || '-';
+    },
+
     exportPoolImportIssues() {
       if (!this.poolImportIssues.length) return;
       const rows = [
@@ -1027,7 +1157,7 @@ export default Vue.extend({
           issue.customerCode || '',
           issue.allocationDepartment || '',
           this.issueTypeLabel(issue.reason),
-          this.poolIssueReason(issue.reason, issue.allocationDepartment),
+          this.poolIssueReason(issue),
         ]),
       ];
       const sheet = XLSX.utils.aoa_to_sheet(rows);
@@ -1058,8 +1188,24 @@ export default Vue.extend({
       return this.form.customer_lists.filter((list) => list.type === 'pool');
     },
 
+    previewEmailColumn() {
+      const value = this.form.fieldMap.email;
+      if (!value) return null;
+      return this.preview.columns.find((column) => column.value === value) || null;
+    },
+
+    previewDuplicateCount() {
+      return Object.keys(this.previewDuplicateMatches).length;
+    },
+
     poolImportIssues() {
-      return (this.poolImportResult && this.poolImportResult.issues) || [];
+      return ((this.poolImportResult && this.poolImportResult.issues) || [])
+        .filter((issue) => issue.reason !== 'email_duplicate');
+    },
+
+    poolEmailDuplicateIssues() {
+      return ((this.poolImportResult && this.poolImportResult.issues) || [])
+        .filter((issue) => issue.reason === 'email_duplicate');
     },
 
     filteredPoolIssues() {
@@ -1068,7 +1214,7 @@ export default Vue.extend({
         const matchesType = this.issueFilter === 'all' || this.issueType(issue.reason) === this.issueFilter;
         if (!matchesType || !query) return matchesType;
         const searchable = [issue.row, issue.customerCode, issue.allocationDepartment,
-          this.poolIssueReason(issue.reason, issue.allocationDepartment)].join(' ').toLocaleLowerCase();
+          this.poolIssueReason(issue)].join(' ').toLocaleLowerCase();
         return searchable.includes(query);
       });
     },
@@ -1141,10 +1287,13 @@ export default Vue.extend({
     },
   },
 
+  beforeDestroy() {
+    clearTimeout(this.previewDuplicateTimer);
+  },
+
   mounted() {
     this.renderExample();
     this.pollStatus();
-
     const ids = this.$utils.parseQueryIDs(this.$route.query.customer_list_id);
     this.$api.getLists({ minimal: true, per_page: 'all', status: 'active' }).then(() => {
       if (ids.length === 0) {
@@ -1180,6 +1329,14 @@ export default Vue.extend({
   white-space: nowrap;
 }
 
+.import-pool-bindings {
+  margin: var(--lm-space-6) 0;
+
+  > summary { cursor: pointer; }
+}
+
+.import-pool-bindings__help { margin-bottom: var(--lm-space-3); }
+
 .import-pool-manager {
   margin: var(--lm-space-6) 0;
 }
@@ -1205,6 +1362,8 @@ export default Vue.extend({
 .preview-table {
   min-width: 100%;
 }
+
+.preview-duplicate-tag { font-size: 12px; }
 
 .preview-table :deep(table) {
   table-layout: auto;
@@ -1303,6 +1462,39 @@ button.import-result-metric[aria-pressed="true"] { box-shadow: var(--lm-focus-ri
 .metric-danger { background: color-mix(in srgb, var(--lm-color-danger) 5%, var(--lm-color-surface)); }
 .import-blocklist-result { padding: 0 var(--lm-space-6) var(--lm-space-4); }
 
+.import-email-duplicates {
+  padding: var(--lm-space-6);
+  border-top: 1px solid var(--lm-color-border);
+  scroll-margin-top: 80px;
+}
+
+.import-email-duplicates__heading {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--lm-space-3);
+  margin: calc(-1 * var(--lm-space-6)) calc(-1 * var(--lm-space-6)) var(--lm-space-4);
+  padding: var(--lm-space-4) var(--lm-space-6);
+  background: color-mix(in srgb, var(--lm-color-warning) 5%, var(--lm-color-surface));
+}
+
+.import-email-duplicates__title {
+  flex: 1;
+  min-width: 0;
+}
+
+.import-email-duplicates__title .title { margin-bottom: var(--lm-space-1); }
+.import-email-duplicates__title .help { margin: 0; font-size: 12px; }
+.import-email-duplicates__count { align-self: center; font-size: 12px; }
+.import-email-duplicates__table-wrap { width: 100%; max-height: 320px; overflow: auto; }
+.import-email-duplicates__table-wrap :deep(table) { table-layout: fixed; width: 100%; }
+.import-email-duplicates__table-wrap :deep(th) {
+  background: var(--lm-color-surface-subtle);
+  color: var(--lm-color-text);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.import-email-duplicates__table-wrap :deep(td) { overflow-wrap: anywhere; }
+
 .import-issues { padding: var(--lm-space-6); border-top: 1px solid var(--lm-color-border); scroll-margin-top: 80px; }
 .import-issues-heading {
   margin: calc(-1 * var(--lm-space-6)) calc(-1 * var(--lm-space-6)) var(--lm-space-4);
@@ -1374,6 +1566,11 @@ button.import-result-metric[aria-pressed="true"] { box-shadow: var(--lm-focus-ri
   .import-result-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--lm-space-4); }
   .import-result-header,
   .import-issues { padding: var(--lm-space-4); }
+  .import-email-duplicates { padding: var(--lm-space-4); }
+  .import-email-duplicates__heading {
+    margin: calc(-1 * var(--lm-space-4)) calc(-1 * var(--lm-space-4)) var(--lm-space-4);
+    padding: var(--lm-space-4);
+  }
   .import-issues-heading { margin: calc(-1 * var(--lm-space-4)) calc(-1 * var(--lm-space-4)) var(--lm-space-4); padding: var(--lm-space-4); }
   .import-issue-toolbar { grid-template-columns: minmax(0, 1fr); }
   .issue-range { white-space: normal; }

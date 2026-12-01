@@ -260,6 +260,11 @@ export const deleteLists = (params) => http.delete(
 export const getPoolContacts = (id, params) => http.get(`/api/customer-lists/${id}/pool-contacts`, { params });
 export const getAllPoolContacts = (params) => http.get('/api/pools/contacts', { params });
 export const getAllPoolContactFilters = () => http.get('/api/pools/contacts/filters');
+export const getPoolDuplicateEmails = (params) => http.get('/api/pools/checks/duplicate-emails', { params, disableToast: true });
+export const getPoolDuplicateGroup = (params) => http.get('/api/pools/checks/duplicate-emails/group', { params, disableToast: true });
+export const resolvePoolDuplicates = (data) => http.post('/api/pools/checks/duplicate-emails/resolve', data, { disableToast: true });
+export const getPoolPreviewEmailMatches = (data) => http.post('/api/pools/checks/email-matches', data, { disableToast: true });
+export const getPoolContactEmailMatches = (params) => http.get('/api/pools/contact-email-matches', { params, disableToast: true });
 export const getOrgPoolAllocations = (id) => http.get(`/api/customer-lists/${id}/org-pool-allocations`);
 export const getPoolManagementTarget = (id, organizationID) => http.get(`/api/pools/${id}/management-target`, {
   params: { organization_id: organizationID },

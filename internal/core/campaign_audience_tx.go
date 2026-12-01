@@ -61,6 +61,12 @@ type CampaignAudiencePlan struct {
 // belong to, instead of leaving a partially updated audience behind when one
 // pool attachment fails.
 func (c *Core) syncCampaignAudienceTx(tx *sqlx.Tx, campaignID int, access models.WorkspaceAccess, plan CampaignAudiencePlan) error {
+	// Take the pool-contact mutation lock before any DELETE so the scheduler
+	// refresh (lock then prune) and this save (delete then attach) cannot wait
+	// on each other's row locks in opposite order.
+	if err := lockPoolRecipientResolution(tx); err != nil {
+		return err
+	}
 	poolIDs := make([]int, 0, len(plan.Audiences))
 	for _, audience := range plan.Audiences {
 		poolIDs = append(poolIDs, audience.PoolID)
@@ -133,7 +139,7 @@ func (c *Core) updateCampaignReplyMailboxTx(tx *sqlx.Tx, campaignID, ownerUserID
 //
 // The plan is the caller's branch decision; see CampaignAudiencePlan.
 func (c *Core) UpdateCampaignWithAudienceInWorkspace(access models.WorkspaceAccess, id int, o models.Campaign, customerListIDs, mediaIDs []int, visibility string, audience CampaignAudiencePlan) (models.Campaign, error) {
-	err := c.withWorkspaceResourceMutation(access, resourceCampaigns, []int{id}, func(tx *sqlx.Tx) error {
+	err := c.withPreparedWorkspaceResourceMutation(access, resourceCampaigns, []int{id}, lockPoolRecipientResolution, func(tx *sqlx.Tx) error {
 		if err := c.updateCampaignTx(tx, access, id, o, customerListIDs, mediaIDs, visibility); err != nil {
 			return err
 		}
